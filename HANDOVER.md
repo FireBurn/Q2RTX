@@ -5,7 +5,9 @@ milestone and immediately before ending or transferring the session.
 
 ## UniversalScalers-Vulkan community fixes (2026-12-09)
 
-On branch `ffx-vulkan-community-fixes`, not yet pushed or published:
+Merged into Q2RTX `master` and published: `UniversalScalers-Vulkan` `main` and
+Q2RTX `ffx-vulkan-release` are at `bc3ff97b`. Publish by replaying new subtree
+commits onto that history; a plain `git subtree split` does not fast-forward it.
 
 - PR #2 (ijdf): device-local requests fall back to a host-visible type when no
   other exists (unified memory).
