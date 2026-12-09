@@ -3,6 +3,26 @@
 Last updated: 2026-11-08, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
 
+## UniversalScalers-Vulkan community fixes (2026-12-09)
+
+On branch `ffx-vulkan-community-fixes`, not yet pushed or published:
+
+- PR #2 (ijdf): device-local requests fall back to a host-visible type when no
+  other exists (unified memory).
+- PR #1 (iannitram, closed unmerged by its author): protected memory types are
+  skipped unless requested.
+- Issue #4 (reported by tabnul): the FSR3.1.6 FI/OF wrapper never began or
+  retired bridge frames, so descriptor pools and constant buffers accumulated
+  until context destruction. Q2RTX uses this wrapper and was affected.
+
+Validation: standalone CTests 48/48 and root CTests 6/6 passed. The FI/OF API
+smoke now runs 16 further retired frames on Linux and checks that live buffers,
+allocations and descriptor pools stay flat; it fails without the fix. Both
+allocator changes were checked against simulated memory layouts only, with no
+Apple or PHOENIX hardware. **No live in-game visual test has been run.**
+
+Open: issue #3 (missing FSR4 files) has not been investigated.
+
 ## Latest review and user direction — 2026-11-08
 
 ### Intel XeSS 2.0.2 Multi-Preset Extension, FSR 4.1.2 Variant Menu UI & Automated Benchmark Suite
