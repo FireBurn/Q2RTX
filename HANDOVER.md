@@ -25,10 +25,11 @@ Apple or PHOENIX hardware. **No live in-game visual test has been run.**
 
 Open: issue #3 (missing FSR4 files) has not been investigated.
 
-**Standalone CI is failing** and has been since before these fixes (failures
-seen from 2026-10-19; last success seen 2026-09-04). The current build stops
-because the DLSS, XeSS and ML frame generation contract headers use `bool` in C
-without `<stdbool.h>`, so CI runs no tests.
+**Standalone CI passes again** at published commit `43524c49`, after adding the
+missing `<stdbool.h>` includes. Of 47 CI tests, 10 GPU tests are skipped there,
+including the FI/OF leak check, so that check needs a local run on real
+hardware. Separately, with the validation layer installed but no Vulkan driver,
+the four FI/OF API smoke tests fail instead of skipping (not yet fixed).
 
 ## Latest review and user direction — 2026-11-08
 
