@@ -198,8 +198,11 @@ void ffxVkFsr3_3_1_5UpscalerContextDestroy(
  * can be linked into the same Vulkan application without exposing either
  * SDK's unversioned Ffx* symbols.
  *
- * RecordPrepare and RecordDispatch keep bridge-created VkImageViews alive
- * until RetireFrame.  Call RetireFrame only after the submission containing
+ * frameId must be nonzero and increase monotonically; transient data recorded
+ * with frame ID 0 is held until the context is destroyed.
+ *
+ * RecordPrepare and RecordDispatch keep bridge-created VkImageViews,
+ * descriptor sets and constant buffers alive until RetireFrame.  Call RetireFrame only after the submission containing
  * both record calls has completed on the GPU (normally after its fence).
  * If either record call reports a backend error, conservatively retire after
  * the command buffer is no longer in use as it may contain partial work.
