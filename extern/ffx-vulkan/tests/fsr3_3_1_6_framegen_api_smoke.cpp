@@ -6,10 +6,49 @@
 #include "ffx_vk_fsr3_3_1_5_bridge.h"
 #include "ffx_vk_vulkan_compat.h"
 
+#ifdef FSR316_SMOKE_COUNT_OBJECTS
+#include <dlfcn.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <vector>
+
+#ifdef FSR316_SMOKE_COUNT_OBJECTS
+/* Definitions in the executable take precedence over the Vulkan loader's, so
+ * these count every transient object the statically linked provider owns. */
+namespace {
+int64_t liveBuffers, liveAllocations, liveDescriptorPools;
+}
+
+#define SMOKE_COUNT_PAIR(create, CreateInfo, destroy, Handle, counter)          \
+    extern "C" VKAPI_ATTR VkResult VKAPI_CALL create(                           \
+        VkDevice device, const CreateInfo* info,                                \
+        const VkAllocationCallbacks* allocator, Handle* handle)                 \
+    {                                                                           \
+        static const auto next =                                                \
+            reinterpret_cast<PFN_##create>(dlsym(RTLD_NEXT, #create));          \
+        const VkResult result = next(device, info, allocator, handle);          \
+        if (result == VK_SUCCESS)                                               \
+            ++counter;                                                          \
+        return result;                                                          \
+    }                                                                           \
+    extern "C" VKAPI_ATTR void VKAPI_CALL destroy(                              \
+        VkDevice device, Handle handle, const VkAllocationCallbacks* allocator) \
+    {                                                                           \
+        static const auto next =                                                \
+            reinterpret_cast<PFN_##destroy>(dlsym(RTLD_NEXT, #destroy));        \
+        if (handle != VK_NULL_HANDLE)                                           \
+            --counter;                                                          \
+        next(device, handle, allocator);                                        \
+    }
+
+SMOKE_COUNT_PAIR(vkCreateBuffer, VkBufferCreateInfo, vkDestroyBuffer, VkBuffer, liveBuffers)
+SMOKE_COUNT_PAIR(vkAllocateMemory, VkMemoryAllocateInfo, vkFreeMemory, VkDeviceMemory,
+                 liveAllocations)
+SMOKE_COUNT_PAIR(vkCreateDescriptorPool, VkDescriptorPoolCreateInfo, vkDestroyDescriptorPool,
+                 VkDescriptorPool, liveDescriptorPools)
+#endif
 
 namespace {
 
@@ -481,6 +520,32 @@ int main()
             !expect(ffxVkFsr3_3_1_6FrameGenerationContextRetireFrame(context, 2u) ==
                     FFX_VK_FSR3_3_1_6_FRAMEGEN_OK, "retire reset+temporal frames"))
             goto cleanup;
+#ifdef FSR316_SMOKE_COUNT_OBJECTS
+        /* Retiring each frame must keep transient object counts flat. */
+        int64_t buffers = 0, allocations = 0, descriptorPools = 0;
+        for (uint64_t frameId = 3u; frameId <= 18u; ++frameId) {
+            if (!expect(vkResetCommandPool(device, pool, 0u) == VK_SUCCESS &&
+                        vkBeginCommandBuffer(commands, &begin) == VK_SUCCESS &&
+                        record_frame(context, commands, images, colorFormat, motionFormat,
+                                     transferFunction, maxLuminance,
+                                     frameId, false, false, false, false) &&
+                        vkEndCommandBuffer(commands) == VK_SUCCESS &&
+                        vkQueueSubmit(queue, 1u, &submit, VK_NULL_HANDLE) == VK_SUCCESS &&
+                        vkQueueWaitIdle(queue) == VK_SUCCESS &&
+                        ffxVkFsr3_3_1_6FrameGenerationContextRetireFrame(context, frameId) ==
+                            FFX_VK_FSR3_3_1_6_FRAMEGEN_OK, "run retired frame"))
+                goto cleanup;
+            if (frameId == 3u) {
+                buffers = liveBuffers;
+                allocations = liveAllocations;
+                descriptorPools = liveDescriptorPools;
+            }
+        }
+        if (!expect(liveBuffers == buffers && liveAllocations == allocations &&
+                    liveDescriptorPools == descriptorPools,
+                    "transient objects must not accumulate across retired frames"))
+            goto cleanup;
+#endif
     }
     if (!expect(validation.errors == 0u, "Vulkan validation errors"))
         goto cleanup;
