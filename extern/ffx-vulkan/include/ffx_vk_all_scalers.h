@@ -14,6 +14,8 @@
 #ifndef FFX_VK_ALL_SCALERS_H
 #define FFX_VK_ALL_SCALERS_H
 
+#include <stdbool.h>
+
 #include "ffx_vk_portable.h"
 #include "ffx_vk_scaler_catalog.h"
 #include "ffx_vk_unified_sr.h"

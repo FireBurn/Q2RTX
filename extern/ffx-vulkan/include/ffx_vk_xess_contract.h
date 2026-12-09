@@ -8,6 +8,8 @@
 
 #include "ffx_vk_portable.h"
 
+#include <stdbool.h>
+
 #if defined(__cplusplus)
 extern "C" {
 #endif

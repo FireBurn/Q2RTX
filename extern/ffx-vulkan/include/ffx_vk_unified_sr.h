@@ -7,6 +7,8 @@
 #define FFX_VK_UNIFIED_SR_H
 
 #include "ffx_vk_portable.h"
+
+#include <stdbool.h>
 #include "ffx_vk_dlss_contract.h"
 #include "ffx_vk_xess_contract.h"
 #include "ffx_vk_fsr4_v07.h"
