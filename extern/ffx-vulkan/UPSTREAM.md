@@ -62,6 +62,9 @@ Nine vendored files have narrow Linux/compute-only or correctness changes:
   general allocator, uniform-buffer fallback, and Breadcrumbs path), avoiding
   `VUID-VkMemoryAllocateInfo-memoryTypeIndex-02790`. Requested memory property
   sets must also match in full rather than matching any one requested bit.
+  Protected memory types are skipped unless requested. A device-local-only
+  request still prefers a type which is not host-visible, but falls back to a
+  host-visible one when there is no other, as on unified-memory devices.
   Other optional capabilities are likewise enabled only from application
   metadata describing the logical device/instance. Physical support alone no
   longer enables FP16 permutations, required subgroup-size metadata,
