@@ -7,6 +7,8 @@
 
 #include "ffx_vk_fsr4_v07_schedule.h"
 
+#include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
