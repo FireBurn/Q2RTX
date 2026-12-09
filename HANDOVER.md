@@ -25,6 +25,11 @@ Apple or PHOENIX hardware. **No live in-game visual test has been run.**
 
 Open: issue #3 (missing FSR4 files) has not been investigated.
 
+**Standalone CI is failing** and has been since before these fixes (failures
+seen from 2026-10-19; last success seen 2026-09-04). The current build stops
+because the DLSS, XeSS and ML frame generation contract headers use `bool` in C
+without `<stdbool.h>`, so CI runs no tests.
+
 ## Latest review and user direction — 2026-11-08
 
 ### Intel XeSS 2.0.2 Multi-Preset Extension, FSR 4.1.2 Variant Menu UI & Automated Benchmark Suite
