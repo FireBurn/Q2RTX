@@ -1206,6 +1206,12 @@ if(FFX_VK_PORTABLE_BUILD_TESTS)
             CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
         target_link_libraries(ffx_vk_fsr3_3_1_6_framegen_api_smoke PRIVATE
             ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_compile_definitions(ffx_vk_fsr3_3_1_6_framegen_api_smoke PRIVATE
+                FSR316_SMOKE_COUNT_OBJECTS=1)
+            target_link_libraries(ffx_vk_fsr3_3_1_6_framegen_api_smoke PRIVATE
+                ${CMAKE_DL_LIBS})
+        endif()
         add_test(NAME ffx_vk_fsr3_3_1_6_framegen_api_smoke
             COMMAND ffx_vk_fsr3_3_1_6_framegen_api_smoke)
         set_tests_properties(ffx_vk_fsr3_3_1_6_framegen_api_smoke PROPERTIES
