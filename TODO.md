@@ -1449,6 +1449,7 @@ or recovered XeSS models.
 - [x] Merge the unified-memory fallback and protected-memory filter (PRs #2, #1).
 - [x] Free FSR3.1.6 FI/OF transient data on frame retirement (issue #4).
 - [ ] Live in-game frame-generation test with Vulkan validation and memory watch.
-- [ ] Publish the subtree and answer the PR and issue reporters.
+- [x] Publish the subtree.
+- [ ] Answer the PR and issue reporters.
 - [ ] Investigate missing FSR4 files (issue #3).
 
