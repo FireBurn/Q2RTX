@@ -4,6 +4,7 @@
  */
 
 #include "ffx_vk_fsr3_3_1_5_bridge.h"
+#include "ffx_vk_memory_utils.h"
 #include "ffx_vk_vulkan_compat.h"
 
 #ifdef FSR316_SMOKE_COUNT_OBJECTS
@@ -143,12 +144,8 @@ uint32_t find_memory_type(VkPhysicalDevice physical, uint32_t bits)
 {
     VkPhysicalDeviceMemoryProperties memory{};
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
-    for (uint32_t index = 0u; index < memory.memoryTypeCount; ++index) {
-        if ((bits & (1u << index)) &&
-            (memory.memoryTypes[index].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
-            return index;
-    }
-    return UINT32_MAX;
+    return ffxVkSelectMemoryTypeIndex(
+        &memory, bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_FALSE, nullptr);
 }
 
 bool create_image(VkPhysicalDevice physical, VkDevice device, uint32_t width, uint32_t height,
@@ -396,8 +393,10 @@ int main()
     instanceInfo.enabledExtensionCount = 1u;
     instanceInfo.ppEnabledExtensionNames = instanceExtensions;
     if (vkCreateInstance(&instanceInfo, nullptr, &instance) != VK_SUCCESS ||
-        !choose_compute_device(instance, &physical, &family))
+        !choose_compute_device(instance, &physical, &family)) {
+        result = 77;
         goto cleanup;
+    }
     {
         const auto createMessenger = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
             vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
