@@ -1,7 +1,7 @@
 # d4r and DLSS 5 Vulkan Integration Guide
 
 This document describes how to use [countervolts/d4r](https://github.com/countervolts/d4r) (DLSS 4 Radeon)
-and DLSS 5 Neural Rendering in Vulkan engines using the reusable `ffx-vulkan::dlss-contract` target.
+and DLSS 5 Neural Rendering in Vulkan engines using the reusable `UniversalScalers::dlss-contract` target.
 
 ---
 
@@ -29,20 +29,20 @@ While d4r focuses on DLSS 3/4/4.5 super resolution, NVIDIA's DLSS 5 introduces *
 
 ---
 
-## 2. Using `ffx-vulkan::dlss-contract` in Other Vulkan Projects
+## 2. Using `UniversalScalers::dlss-contract` in Other Vulkan Projects
 
-The reusable target `ffx-vulkan::dlss-contract` provides a clean, dependency-free Vulkan C11/C++ contract that any Vulkan application can use to prepare, validate, and bridge DLSS 3/4/4.5 and DLSS 5 workloads.
+The reusable target `UniversalScalers::dlss-contract` provides a clean, dependency-free Vulkan C11/C++ contract that any Vulkan application can use to prepare, validate, and bridge DLSS 3/4/4.5 and DLSS 5 workloads.
 
 ### CMake Integration
 In your project's `CMakeLists.txt`:
 ```cmake
-find_package(ffx-vulkan REQUIRED)
-target_link_libraries(my_vulkan_engine PRIVATE ffx-vulkan::dlss-contract)
+find_package(UniversalScalers_Vulkan REQUIRED)
+target_link_libraries(my_vulkan_engine PRIVATE UniversalScalers::dlss-contract)
 ```
-Or if vendoring `extern/ffx-vulkan`:
+Or if vendoring `extern/UniversalScalers-Vulkan`:
 ```cmake
-add_subdirectory(extern/ffx-vulkan)
-target_link_libraries(my_vulkan_engine PRIVATE ffx-vulkan::dlss-contract)
+add_subdirectory(extern/UniversalScalers-Vulkan)
+target_link_libraries(my_vulkan_engine PRIVATE UniversalScalers::dlss-contract)
 ```
 
 ### C/C++ Example: Initializing DLSS / d4r

@@ -21,11 +21,11 @@ other Vulkan applications.
   captures, or extracted bytecode.  `tools/ffx_dxil/` intentionally ignores
   those outputs.
 - Public SDK 2.3 FSR3.1.5 HLSL must be generated with
-  `extern/ffx-vulkan/tools/generate_fsr3_3_1_5_spirv.sh`.  It packs each pass's
+  `extern/UniversalScalers-Vulkan/tools/generate_fsr3_3_1_5_spirv.sh`.  It packs each pass's
   non-sampler descriptor bindings, emits the checked embedded C bundle, and
   rejects collisions; do not restore broad 1000/2000/3000 category shifts,
   which faulted RADV during pipeline creation.
-- `ffx-vulkan::effects` is both a vendored and installed C++ integration
+- `UniversalScalers::effects` is both a vendored and installed C++ integration
   target. Its installed export must expose only `include/` and versioned
   targets—not `upstream/`, generated-source paths, or Q2RTX paths—and changes
   to that export require the clean `examples/installed-full-stack` consumer
@@ -46,7 +46,7 @@ other Vulkan applications.
   the measured FI-cost estimate and conservative recovery headroom; zero is
   the explicit unrestricted diagnostic setting.
 - Camera-cut classification is shared through
-  `ffx-vulkan::temporal-lifecycle`, not duplicated per provider. It resets
+  `UniversalScalers::temporal-lifecycle`, not duplicated per provider. It resets
   history for a teleport over 256 world units, a turn over 90 degrees, a lens
   jump over 0.35 radians, or invalid camera data; the boundary tests must stay
   strict about ordinary motion and exact threshold values.
@@ -148,7 +148,7 @@ Q2RTX signal conventions currently exposed by the contract:
   emission, surface-to-light direction, and angular radius only after the
   primary-ray readback ring has fence-retired the matching physical-sky
   update. It also exports actual camera-position delta and maps the complete
-  Q2RTX input set into `ffx-vulkan::rayregeneration-contract` for a live
+  Q2RTX input set into `UniversalScalers::rayregeneration-contract` for a live
   provider-neutral preflight. Q2RTX stores its direct-shadow direction from
   surface to sun; the bridge negates it for the provider's light-to-target
   convention. It remains provider-neutral groundwork, not
@@ -182,7 +182,7 @@ Q2RTX signal conventions currently exposed by the contract:
   that lobe was not traced). Later bounces remain associated with that first
   lobe. They are useful provider-neutral radiance groundwork, but do not
   substitute for dominant-visibility inputs.
-- `ffx-vulkan::rayregeneration-contract` validates a reusable Vulkan host's
+- `UniversalScalers::rayregeneration-contract` validates a reusable Vulkan host's
   RR-style image, alpha, camera, jitter, and motion metadata before a provider
   is attached. Contract v4 represents all seven independently selectable
   signal inputs: four radiance partitions, dominant-light visibility, ambient
@@ -279,7 +279,7 @@ AMD's official SDK 2.3 prebuilt archive splits signed effect DLLs into sample
 release directories rather than `Kits/FidelityFX/signedbin`; the metadata-only
 `tools/ffx_dxil` integration test accepts either layout. Keep every downloaded
 DLL, manifest, capture, and any opt-in extraction under an ignored build or
-temporary directory—never add those payloads to Q2RTX or `ffx-vulkan`.
+temporary directory—never add those payloads to Q2RTX or `UniversalScalers-Vulkan`.
 
 The temporal diagnostics menu must retain the four read-only official-provider
 rows: FSR4.1.1, Ray Regeneration, ML Frame Generation, and Radiance Caching.
@@ -330,7 +330,7 @@ it official FSR4.1.1.
 
 ## Reusable modules
 
-- `extern/ffx-vulkan/`: standalone Vulkan C ABI, validation, capability probe,
+- `extern/UniversalScalers-Vulkan/`: standalone Vulkan C ABI, validation, capability probe,
   pinned MIT-licensed AMD FSR3 1.1.4 host runtime, native Vulkan compute
   backend, and generated shader permutations.  The opaque public C upscaler
   and analytical frame-generation APIs own their aligned backend/scratch and
@@ -370,7 +370,7 @@ it official FSR4.1.1.
   public C symbols otherwise collide with the simultaneously linked 1.1.4
   runtime. The portable ABI intentionally remains versioned and opaque.
 
-  `ffx-vulkan::radiancecache-contract` is intentionally only a public
+  `UniversalScalers::radiancecache-contract` is intentionally only a public
   host-buffer contract: it validates the five application-owned buffer roles,
   their Vulkan access states, finite hyperparameters, and the two 32-bit atomic
   counters. It must not be presented as Radiance Caching inference, training,
@@ -396,8 +396,8 @@ it official FSR4.1.1.
   INT8/DOT4 schedule and model/scratch helpers.
 - `src/refresh/vkpt/fsr4/ffx_fsr4_assets.*`: dependency-free v07 asset
   contract for coherent static/DRS model, tensor tier, SPIR-V, initializer,
-  pass-0 weights, RCAS, and SPD names. `extern/ffx-vulkan` exports it as
-  `ffx-vulkan::fsr4-v07-assets`, and Q2RTX uses that same selector.
+  pass-0 weights, RCAS, and SPD names. `extern/UniversalScalers-Vulkan` exports it as
+  `UniversalScalers::fsr4-v07-assets`, and Q2RTX uses that same selector.
 
 ## Build and validation
 
@@ -412,14 +412,14 @@ ctest --test-dir build --output-on-failure
 Standalone reusable module:
 
 ```sh
-cmake -S extern/ffx-vulkan -B build/ffx-vulkan
-cmake --build build/ffx-vulkan -j"$(nproc)"
-ctest --test-dir build/ffx-vulkan --output-on-failure
-build/ffx-vulkan/ffx_vk_capability_probe
+cmake -S extern/UniversalScalers-Vulkan -B build/UniversalScalers-Vulkan
+cmake --build build/UniversalScalers-Vulkan -j"$(nproc)"
+ctest --test-dir build/UniversalScalers-Vulkan --output-on-failure
+build/UniversalScalers-Vulkan/ffx_vk_capability_probe
 ```
 
-`extern/ffx-vulkan` is the canonical home for the reusable FSR4 v07 Vulkan
-provider and public headers. Q2RTX links `ffx-vulkan::fsr4-v07-vulkan`; do not
+`extern/UniversalScalers-Vulkan` is the canonical home for the reusable FSR4 v07 Vulkan
+provider and public headers. Q2RTX links `UniversalScalers::fsr4-v07-vulkan`; do not
 reintroduce a renderer-private copy. The provider uses versioned
 `ffxFsr4V07…` entry points and an explicit backend-interface setter so it can
 coexist with AMD's unversioned SDK symbols. Its dependency-complete FSR4
@@ -427,12 +427,12 @@ subset installs as a CMake package; the full FSR3 source closure is consumed
 with `add_subdirectory` as documented in its README.
 
 For a Vulkan application that vendors this directory, prefer the documented
-`ffx-vulkan::effects` convenience target or start from
+`UniversalScalers::effects` convenience target or start from
 `examples/full-stack`. It links the compatible versioned FSR3 1.1.4, 3.1.5,
 and 3.1.6 targets, FSR4 v07, and the WSI policy without pretending that FSR4
 v07 is FSR 4.1.1. The host CMake project must enable both C and C++.
 
-`ffx-vulkan` normally ships no source-v07 model data. A distributor that has a
+`UniversalScalers-Vulkan` normally ships no source-v07 model data. A distributor that has a
 matching licensed bundle can enable
 `FFX_VK_PORTABLE_INSTALL_FSR4_V07_ASSETS` with
 `FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR`; CMake validates and installs only the
@@ -466,7 +466,7 @@ then reflected per module (not a generic 44-binding superset), with immutable
 samplers and a required write for every declared non-sampler binding.
 
 The installed package also exports
-`ffx-vulkan::framegeneration-presenter-policy`. It contains only reusable WSI
+`UniversalScalers::framegeneration-presenter-policy`. It contains only reusable WSI
 policy (FIFO selection, image-count/pair validation, and image/GPU semaphore
 indexing, reset-slot generated-image suppression, and mode-transition
 quiescence); applications must retain acquire, submit, present, fence, and
@@ -482,7 +482,7 @@ premultiplied RGB/source alpha and published as
 `ui.rgb + scene.rgb * (1-ui.a)`. Do not replace this with a second direct UI
 draw unless falling back after alpha-target creation/recording failed.
 
-`ffx-vulkan::fsr3-vk-framegeneration-3.1.6` owns fixed maximum-render and
+`UniversalScalers::fsr3-vk-framegeneration-3.1.6` owns fixed maximum-render and
 display-sized shared resources. A host must recreate its context after a
 resize: `RecordPrepare` rejects render extents above the maximum and any scene
 colour extent other than the fixed display extent, while `RecordDispatch`

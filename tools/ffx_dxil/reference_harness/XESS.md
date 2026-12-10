@@ -40,7 +40,7 @@ python3 tools/ffx_dxil/xess_conv_replay.py \
   build/xess-audit/trace-4 build/xess-audit/native-bindings-1 \
   build/xess-audit/conv-replay-NEW
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers \
-  -Iextern/ffx-vulkan/include \
+  -Iextern/UniversalScalers-Vulkan/include \
   tools/ffx_dxil/reference_harness/native_xess_convolutions.cpp -lvulkan \
   -o build/xess-audit/native_xess_convolutions
 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
@@ -210,7 +210,7 @@ native layout will need separate bindings or explicit feature requirements.
 ### Native descriptor conversion
 
 The engine-independent tool
-`extern/ffx-vulkan/tools/normalize_spirv_bindings.py` splits the aliased
+`extern/UniversalScalers-Vulkan/tools/normalize_spirv_bindings.py` splits the aliased
 descriptor variables into distinct bindings and emits the mapping required
 by a native Vulkan backend. All 16 captured modules were converted and
 passed SPIR-V validation in `build/xess-audit/native-bindings-1/`.
@@ -326,7 +326,7 @@ the graph's response to jitter metadata rather than camera sampling quality.
 
 ### Generate frame constants from engine-style parameters
 
-Build `xess_frame_constants.cpp` with `-Iextern/ffx-vulkan/include` and place
+Build `xess_frame_constants.cpp` with `-Iextern/UniversalScalers-Vulkan/include` and place
 the executable alongside the native replay binaries. The experimental shared
 header `ffx_vk_xess_replay_constants.h` supports only the captured fixed-size,
 unit-exposure, zero-origin model profile. Pass `--frame-parameters frames.json`
@@ -375,12 +375,12 @@ one device for the whole sequence. Each frame uses one command buffer and
 submission; only input uploads and final output readback involve the host.
 
 ```sh
-cmake -S extern/ffx-vulkan -B build/ffx-vulkan-project
-cmake --build build/ffx-vulkan-project --target ffx_vulkan_xess_recovered
+cmake -S extern/UniversalScalers-Vulkan -B build/UniversalScalers-Vulkan-project
+cmake --build build/UniversalScalers-Vulkan-project --target ffx_vulkan_xess_recovered
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers \
-  -Iextern/ffx-vulkan/include \
+  -Iextern/UniversalScalers-Vulkan/include \
   tools/ffx_dxil/reference_harness/native_xess_graph.cpp \
-  build/ffx-vulkan-project/libffx_vulkan_xess_recovered.a -lvulkan \
+  build/UniversalScalers-Vulkan-project/libffx_vulkan_xess_recovered.a -lvulkan \
   -o build/xess-audit/native_xess_graph
 python3 tools/ffx_dxil/replay_xess_graph.py BUNDLE \
   build/xess-audit/native_xess_graph FRAMES_JSON INPUTS REFERENCE NEW_OUTPUT
@@ -400,7 +400,7 @@ The persistent graph uses `ffx_vk_xess_resources.hpp` for all images/buffers.
 Its C++ resource owner takes a borrowed physical/logical device pair; it never
 submits, waits or destroys the device. Retire commands before clearing or
 destroying it. Independent instances and clear/reuse are exercised by
-`xess_resources_probe.cpp`, compiled with `-Iextern/ffx-vulkan/include -lvulkan`.
+`xess_resources_probe.cpp`, compiled with `-Iextern/UniversalScalers-Vulkan/include -lvulkan`.
 The full four-frame moving/jitter sequence remains exact with synchronization
 validation (`persistent-shared-resources-1`). Pipeline/descriptor ownership
 and complete graph lifecycle are still harness code, not a public SR context.
@@ -423,7 +423,7 @@ images, history, descriptors, pipelines and dispatch constants. Caller-owned
 input/output images are bound explicitly. The context records into a caller
 command buffer and performs no filesystem access, submission, wait or readback.
 The bundle/JSON loader remains harness code. See the reusable
-[integration example](../../../extern/ffx-vulkan/examples/xess-recovered/README.md).
+[integration example](../../../extern/UniversalScalers-Vulkan/examples/xess-recovered/README.md).
 
 `shared-context-final-1` and `shared-context-final-navi22-1` match all four
 same-device reference frames exactly with clean synchronization validation.
@@ -501,7 +501,7 @@ engine input conversion, asset loading and actual dispatch wiring remain.
 
 The harness now creates, binds, records, discards history and destroys through
 the opaque C API in `ffx_vk_xess_recovered.h`. The exported
-`ffx-vulkan::xess-recovered` target carries the implementation. Bounded diagnostics,
+`UniversalScalers::xess-recovered` target carries the implementation. Bounded diagnostics,
 ABI/blob validation and exception-to-VkResult translation keep C++ internals
 inside the library. The copied installed-package consumer compiles its ABI
 checks as C.
@@ -510,7 +510,7 @@ checks as C.
 buffers into an XESSVK1 file. `ffxVkXeSSRecoveredModelFromBlob` checks table bounds
 and CRCs, returning borrowed model spans; creation copies all payloads. The
 engine can release the file after creation. See the shared
-[format documentation](../../../extern/ffx-vulkan/examples/xess-recovered/MODEL_FORMAT.md).
+[format documentation](../../../extern/UniversalScalers-Vulkan/examples/xess-recovered/MODEL_FORMAT.md).
 
 Use `replay_xess_graph.py /nonexistent-bundle BINARY FRAMES INPUTS REFERENCE OUT`
 with `--packed-model FILE` and the usual `--extent` to verify independence from

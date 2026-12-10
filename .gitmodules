@@ -23,3 +23,6 @@
 [submodule "extern/openal-soft"]
 	path = extern/openal-soft
 	url = https://github.com/kcat/openal-soft.git
+[submodule "extern/UniversalScalers-Vulkan"]
+	path = extern/UniversalScalers-Vulkan
+	url = https://github.com/FireBurn/UniversalScalers-Vulkan.git

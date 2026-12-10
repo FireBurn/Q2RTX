@@ -33,4 +33,4 @@
 
 1. **Zero Proprietary Drivers/Windows DLLs**: All 6 upscaler paths execute directly within native Vulkan 1.3 without DX12 proxies or Wine dependencies.
 2. **Provider-Neutral Shader Architecture**: Intel XeSS and DLSS / d4r compute passes leverage open SPIR-V kernels with hardware DP4a and WMMA acceleration.
-3. **Unified Super Resolution API**: The single-line umbrella API (`ffx-vulkan::unified-sr`) accurately queries GPU capabilities and auto-selects the optimal path for any downstream game engine.
+3. **Unified Super Resolution API**: The single-line umbrella API (`UniversalScalers::unified-sr`) accurately queries GPU capabilities and auto-selects the optimal path for any downstream game engine.

@@ -292,8 +292,8 @@ SET(SRC_VKPT
 
 IF(BUILD_TESTING)
     add_executable(fsr4_schedule_test
-        ${CMAKE_SOURCE_DIR}/extern/ffx-vulkan/tests/fsr4_v07_assets_test.c)
-    target_link_libraries(fsr4_schedule_test PRIVATE ffx-vulkan::fsr4-v07-assets)
+        ${CMAKE_SOURCE_DIR}/extern/UniversalScalers-Vulkan/tests/fsr4_v07_assets_test.c)
+    target_link_libraries(fsr4_schedule_test PRIVATE UniversalScalers::fsr4-v07-assets)
     add_test(NAME fsr4_schedule COMMAND fsr4_schedule_test)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
@@ -609,10 +609,10 @@ IF (TARGET client)
     IF (CONFIG_VKPT_RENDERER)
         TARGET_SOURCES(client PRIVATE ${SRC_VKPT} ${HEADERS_VKPT})
         TARGET_INCLUDE_DIRECTORIES(client PRIVATE ${CMAKE_SOURCE_DIR}/extern/Vulkan-Headers/include)
-        # FSR4 backend headers
+        # UniversalScalers-Vulkan / FSR4 backend headers
         TARGET_INCLUDE_DIRECTORIES(client PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt
-            ${CMAKE_SOURCE_DIR}/extern/ffx-vulkan/include)
+            ${CMAKE_SOURCE_DIR}/extern/UniversalScalers-Vulkan/include)
         LINK_DIRECTORIES(client PRIVATE ${CMAKE_SOURCE_DIR})
         TARGET_COMPILE_DEFINITIONS(client PRIVATE REF_VKPT=1 USE_REF=1)
         IF (CONFIG_VKPT_ENABLE_DEVICE_GROUPS)
@@ -626,27 +626,27 @@ IF (TARGET client)
         ELSE ()
         TARGET_LINK_LIBRARIES(client vulkan)
         ENDIF()
-        TARGET_LINK_LIBRARIES(client ffx-vulkan::framegeneration-presenter-policy)
+        TARGET_LINK_LIBRARIES(client UniversalScalers::framegeneration-presenter-policy)
         IF (CONFIG_VKPT_FSR3)
             # Keep the stable 1.1.4 portable path and the public-SDK 3.1.5
             # scheduler bridge available to the same C renderer target.  The
             # latter is selected only by its explicit experimental cvar.
             TARGET_LINK_LIBRARIES(client
-                ffx-vulkan::portable
-                ffx-vulkan::rayregeneration-contract
-                ffx-vulkan::radiancecache-contract
-                ffx-vulkan::dlss-contract
-                ffx-vulkan::xess-contract
-                ffx-vulkan::xess-recovered
-                ffx-vulkan::mlframegen-contract
-                ffx-vulkan::unified-sr
-                ffx-vulkan::sgsr2
-                ffx-vulkan::nis
-                ffx-vulkan::dlss-nr
-                ffx-vulkan::temporal-lifecycle
-                ffx-vulkan::fsr4-v07-vulkan
-                ffx-vulkan::fsr3-vk-backend-3.1.5
-                ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
+                UniversalScalers::portable
+                UniversalScalers::rayregeneration-contract
+                UniversalScalers::radiancecache-contract
+                UniversalScalers::dlss-contract
+                UniversalScalers::xess-contract
+                UniversalScalers::xess-recovered
+                UniversalScalers::mlframegen-contract
+                UniversalScalers::unified-sr
+                UniversalScalers::sgsr2
+                UniversalScalers::nis
+                UniversalScalers::dlss-nr
+                UniversalScalers::temporal-lifecycle
+                UniversalScalers::fsr4-v07-vulkan
+                UniversalScalers::fsr3-vk-backend-3.1.5
+                UniversalScalers::fsr3-vk-framegeneration-3.1.6)
             TARGET_COMPILE_DEFINITIONS(client PRIVATE VKPT_FSR3=1)
         ENDIF()
     ENDIF()
