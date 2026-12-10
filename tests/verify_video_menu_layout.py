@@ -133,6 +133,16 @@ def verify(menu_path: Path) -> None:
                 if re.search(r"\b" + cvar + r"\b", line) and condition not in allowed:
                     raise ValueError(f"{cvar} exposed under incorrect condition: {condition}")
 
+    rev_match = re.search(r"^//\s*(Q2RTX menu revision:\s*\S+)", menu, re.MULTILINE)
+    if not rev_match:
+        raise ValueError("menu is missing '// Q2RTX menu revision: <id>' marker")
+    menu_revision = rev_match.group(1)
+    launcher = menu_path.resolve().parent.parent / "setup" / "q2rtx.sh"
+    if launcher.is_file():
+        launcher_text = launcher.read_text(encoding="utf-8")
+        if menu_revision not in launcher_text:
+            raise ValueError(f"setup/q2rtx.sh menu revision does not match '{menu_revision}'")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
