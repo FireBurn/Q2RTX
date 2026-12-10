@@ -23,6 +23,10 @@ const char *ffxVkUnifiedSrGetUpscalerName(FfxVkUpscalerType upscaler)
         return "DLSS spatial prototype";
     case FFX_VK_UPSCALER_XESS:
         return "XeSS spatial prototype";
+    case FFX_VK_UPSCALER_SGSR2:
+        return "Qualcomm SGSR 2 (2-pass temporal)";
+    case FFX_VK_UPSCALER_NIS:
+        return "NVIDIA Image Scaling v1.0.3 (spatial)";
     default:
         return "Unknown Upscaler";
     }
@@ -167,29 +171,73 @@ bool ffxVkUnifiedSrQueryGpuCapabilities(
         break;
     }
 
-    /* Probe features */
+    /* Probe real Vulkan 1.2/1.3 features and extensions first, keeping
+     * deviceName heuristics only as a fallback when features/extensions aren't exposed. */
     VkPhysicalDeviceFeatures features;
+    memset(&features, 0, sizeof(features));
     vkGetPhysicalDeviceFeatures(physicalDevice, &features);
 
-    /* Baseline compute capability */
-    outCaps->supportsFp16 = true;
-    outCaps->supportsFormatlessWrite = features.shaderStorageImageWriteWithoutFormat;
+    outCaps->supportsFp16 = false;
+    outCaps->supportsFormatlessWrite = features.shaderStorageImageWriteWithoutFormat != VK_FALSE;
 
-    /* Vendor and architecture heuristics */
+#if defined(VK_VERSION_1_2)
+    if (props.apiVersion >= VK_API_VERSION_1_2) {
+        VkPhysicalDeviceVulkan12Features vk12 = {0};
+        vk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+#if defined(VK_VERSION_1_3)
+        VkPhysicalDeviceVulkan13Features vk13 = {0};
+        vk13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+        if (props.apiVersion >= VK_API_VERSION_1_3)
+            vk12.pNext = &vk13;
+#endif
+        VkPhysicalDeviceFeatures2 f2 = {0};
+        f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        f2.pNext = &vk12;
+        vkGetPhysicalDeviceFeatures2(physicalDevice, &f2);
+        outCaps->supportsFp16 = (vk12.shaderFloat16 != VK_FALSE);
+        outCaps->supportsInt8 = (vk12.shaderInt8 != VK_FALSE);
+        outCaps->supportsBufferDeviceAddress = (vk12.bufferDeviceAddress != VK_FALSE);
+#if defined(VK_VERSION_1_3)
+        if (props.apiVersion >= VK_API_VERSION_1_3 && vk13.shaderIntegerDotProduct != VK_FALSE)
+            outCaps->supportsDot4 = true;
+#endif
+    }
+#endif
+
+    uint32_t extCount = 0;
+    if (vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &extCount, NULL) == VK_SUCCESS && extCount > 0) {
+        VkExtensionProperties *exts = (VkExtensionProperties *)calloc(extCount, sizeof(*exts));
+        if (exts) {
+            if (vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &extCount, exts) == VK_SUCCESS) {
+                for (uint32_t i = 0; i < extCount; ++i) {
+                    if (strcmp(exts[i].extensionName, "VK_KHR_shader_integer_dot_product") == 0) {
+                        outCaps->supportsDot4 = true;
+                    } else if (strcmp(exts[i].extensionName, "VK_KHR_cooperative_matrix") == 0) {
+                        if (outCaps->vendorId == FFX_VK_VENDOR_NVIDIA)
+                            outCaps->supportsTensorCores = true;
+                        else
+                            outCaps->supportsWmma = true;
+                    } else if (strcmp(exts[i].extensionName, "VK_KHR_shader_float16_int8") == 0) {
+                        /* Only mark if core 1.2 didn't already confirm absence */
+                        if (props.apiVersion < VK_API_VERSION_1_2)
+                            outCaps->supportsInt8 = true;
+                    }
+                }
+            }
+            free(exts);
+        }
+    }
+
+    /* Vendor/name fallback when hardware extensions aren't queried (e.g. Vulkan 1.1) */
     if (outCaps->vendorId == FFX_VK_VENDOR_NVIDIA) {
-        /* Check for RTX (Turing, Ampere, Ada Lovelace, Blackwell) */
         if (strstr(outCaps->deviceName, "RTX") || strstr(outCaps->deviceName, "rtx") ||
             strstr(outCaps->deviceName, "TITAN V") || strstr(outCaps->deviceName, "Quadro RTX")) {
             outCaps->supportsTensorCores = true;
             outCaps->supportsInt8 = true;
             outCaps->supportsDot4 = true;
             outCaps->supportsBufferDeviceAddress = true;
-            outCaps->tier = FFX_VK_GPU_TIER_TENSOR_CORES;
-        } else {
-            outCaps->tier = FFX_VK_GPU_TIER_GENERIC_COMPUTE;
         }
     } else if (outCaps->vendorId == FFX_VK_VENDOR_AMD) {
-        /* Check for RDNA3 (Navi 3x, gfx110x, RX 7xxx) and RDNA4 (Navi 4x, gfx120x, RX 8xxx) */
         if (strstr(outCaps->deviceName, "RX 7") || strstr(outCaps->deviceName, "RX 8") ||
             strstr(outCaps->deviceName, "Navi 3") || strstr(outCaps->deviceName, "Navi 4") ||
             strstr(outCaps->deviceName, "NAVI3") || strstr(outCaps->deviceName, "NAVI4") ||
@@ -199,16 +247,11 @@ bool ffxVkUnifiedSrQueryGpuCapabilities(
             outCaps->supportsInt8 = true;
             outCaps->supportsDot4 = true;
             outCaps->supportsBufferDeviceAddress = true;
-            outCaps->tier = FFX_VK_GPU_TIER_TENSOR_WMMA;
         } else if (strstr(outCaps->deviceName, "RX 6") || strstr(outCaps->deviceName, "Navi 2") ||
                    strstr(outCaps->deviceName, "NAVI2") || strstr(outCaps->deviceName, "gfx103")) {
-            /* RDNA2 (Navi 2x, RX 6xxx) supports INT8/DOT4 but lacks dedicated WMMA */
             outCaps->supportsInt8 = true;
             outCaps->supportsDot4 = true;
             outCaps->supportsBufferDeviceAddress = true;
-            outCaps->tier = FFX_VK_GPU_TIER_INT8_DOT4;
-        } else {
-            outCaps->tier = FFX_VK_GPU_TIER_GENERIC_COMPUTE;
         }
     } else if (outCaps->vendorId == FFX_VK_VENDOR_INTEL) {
         if (strstr(outCaps->deviceName, "Arc") || strstr(outCaps->deviceName, "arc") ||
@@ -217,16 +260,24 @@ bool ffxVkUnifiedSrQueryGpuCapabilities(
             outCaps->supportsInt8 = true;
             outCaps->supportsDot4 = true;
             outCaps->supportsBufferDeviceAddress = true;
-            outCaps->tier = FFX_VK_GPU_TIER_INT8_DOT4;
-        } else {
-            outCaps->tier = FFX_VK_GPU_TIER_GENERIC_COMPUTE;
         }
+    }
+
+    if (outCaps->supportsTensorCores) {
+        outCaps->tier = FFX_VK_GPU_TIER_TENSOR_CORES;
+    } else if (outCaps->supportsWmma) {
+        outCaps->tier = FFX_VK_GPU_TIER_TENSOR_WMMA;
+    } else if (outCaps->supportsDot4 && outCaps->supportsInt8) {
+        outCaps->tier = FFX_VK_GPU_TIER_INT8_DOT4;
     } else {
         outCaps->tier = FFX_VK_GPU_TIER_GENERIC_COMPUTE;
     }
 
-    /* Bitmask of supported upscalers */
-    outCaps->supportedUpscalersBitmask = (1u << FFX_VK_UPSCALER_FSR3); /* FSR 3 is universally supported */
+    /* Bitmask of supported upscalers: FSR3, SGSR2, and NIS are card-agnostic. */
+    outCaps->supportedUpscalersBitmask =
+        (1u << FFX_VK_UPSCALER_FSR3) |
+        (1u << FFX_VK_UPSCALER_SGSR2) |
+        (1u << FFX_VK_UPSCALER_NIS);
 
     if (outCaps->supportsDot4 || outCaps->tier >= FFX_VK_GPU_TIER_INT8_DOT4) {
         outCaps->supportedUpscalersBitmask |= (1u << FFX_VK_UPSCALER_FSR4);
@@ -299,7 +350,10 @@ VkResult ffxVkUnifiedSrCreate(
     if (!ffxVkUnifiedSrQueryGpuCapabilities(info->physicalDevice, &ctx->capabilities)) {
         /* Fallback synthetic capabilities if physical device properties query fails */
         ctx->capabilities.tier = FFX_VK_GPU_TIER_GENERIC_COMPUTE;
-        ctx->capabilities.supportedUpscalersBitmask = (1u << FFX_VK_UPSCALER_FSR3);
+        ctx->capabilities.supportedUpscalersBitmask =
+            (1u << FFX_VK_UPSCALER_FSR3) |
+            (1u << FFX_VK_UPSCALER_SGSR2) |
+            (1u << FFX_VK_UPSCALER_NIS);
         ctx->capabilities.recommendedUpscaler = FFX_VK_UPSCALER_FSR3;
     }
 
@@ -313,6 +367,33 @@ VkResult ffxVkUnifiedSrCreate(
             result = ffxVkXessCreatePipeline(info->device, &ctx->xessPipeline);
         } else if (ctx->activeUpscaler == FFX_VK_UPSCALER_DLSS) {
             result = ffxVkDlssCreatePipeline(info->device, &ctx->dlssPipeline);
+        } else if (ctx->activeUpscaler == FFX_VK_UPSCALER_SGSR2 &&
+                   info->physicalDevice != VK_NULL_HANDLE &&
+                   info->maxInputExtent.width > 0 && info->maxInputExtent.height > 0 &&
+                   info->maxOutputExtent.width > 0 && info->maxOutputExtent.height > 0) {
+            FfxVkSgsr2CreateInfo sInfo = {0};
+            sInfo.structSize = sizeof(sInfo);
+            sInfo.deviceInfo.structSize = sizeof(sInfo.deviceInfo);
+            sInfo.deviceInfo.physicalDevice = info->physicalDevice;
+            sInfo.deviceInfo.device = info->device;
+            sInfo.deviceInfo.getDeviceProcAddr = vkGetDeviceProcAddr;
+            sInfo.maxRenderSize = (FfxVkPortableExtent2D){info->maxInputExtent.width, info->maxInputExtent.height};
+            sInfo.maxDisplaySize = (FfxVkPortableExtent2D){info->maxOutputExtent.width, info->maxOutputExtent.height};
+            result = ffxVkSgsr2Create(&sInfo, &ctx->sgsr2Context);
+        } else if (ctx->activeUpscaler == FFX_VK_UPSCALER_NIS &&
+                   info->physicalDevice != VK_NULL_HANDLE &&
+                   info->maxInputExtent.width > 0 && info->maxInputExtent.height > 0 &&
+                   info->maxOutputExtent.width > 0 && info->maxOutputExtent.height > 0) {
+            FfxVkNisCreateInfo nInfo = {0};
+            nInfo.structSize = sizeof(nInfo);
+            nInfo.deviceInfo.structSize = sizeof(nInfo.deviceInfo);
+            nInfo.deviceInfo.physicalDevice = info->physicalDevice;
+            nInfo.deviceInfo.device = info->device;
+            nInfo.deviceInfo.getDeviceProcAddr = vkGetDeviceProcAddr;
+            nInfo.maxRenderSize = (FfxVkPortableExtent2D){info->maxInputExtent.width, info->maxInputExtent.height};
+            nInfo.maxDisplaySize = (FfxVkPortableExtent2D){info->maxOutputExtent.width, info->maxOutputExtent.height};
+            nInfo.hdrLinear = VK_TRUE;
+            result = ffxVkNisCreate(&nInfo, &ctx->nisContext);
         } else if ((ctx->activeUpscaler == FFX_VK_UPSCALER_FSR3 ||
                     ctx->activeUpscaler == FFX_VK_UPSCALER_FSR4) &&
                    info->physicalDevice != VK_NULL_HANDLE &&
@@ -391,6 +472,20 @@ VkResult ffxVkUnifiedSrGetReadiness(
                 message = "DLSS spatial prototype ready (not recovered model inference)";
             }
             break;
+        case FFX_VK_UPSCALER_SGSR2:
+            message = "SGSR 2 context is unavailable";
+            if (ctx->createInfo.device && ctx->sgsr2Context) {
+                result = VK_SUCCESS;
+                message = "Qualcomm SGSR 2 2-pass temporal compute ready";
+            }
+            break;
+        case FFX_VK_UPSCALER_NIS:
+            message = "NIS context is unavailable";
+            if (ctx->createInfo.device && ctx->nisContext) {
+                result = VK_SUCCESS;
+                message = "NVIDIA Image Scaling v1.0.3 spatial compute ready";
+            }
+            break;
         default:
             message = "Unified SR selected backend is invalid";
             result = VK_ERROR_FEATURE_NOT_PRESENT;
@@ -426,9 +521,11 @@ VkResult ffxVkUnifiedSrDispatch(
 
     /* Missing images/views must never turn this into a successful no-op. */
     if (!dispatchInfo->colorIn.image || !dispatchInfo->colorIn.view ||
-        !dispatchInfo->depth.image || !dispatchInfo->depth.view ||
-        !dispatchInfo->motionVectors.image || !dispatchInfo->motionVectors.view ||
         !dispatchInfo->colorOut.image || !dispatchInfo->colorOut.view)
+        return VK_ERROR_VALIDATION_FAILED_EXT;
+    if (ctx->activeUpscaler != FFX_VK_UPSCALER_NIS &&
+        (!dispatchInfo->depth.image || !dispatchInfo->depth.view ||
+         !dispatchInfo->motionVectors.image || !dispatchInfo->motionVectors.view))
         return VK_ERROR_VALIDATION_FAILED_EXT;
 
     /* Route dispatch according to active upscaler */
@@ -565,6 +662,45 @@ VkResult ffxVkUnifiedSrDispatch(
             return VK_ERROR_UNKNOWN;
         break;
     }
+    case FFX_VK_UPSCALER_SGSR2: {
+        FfxVkSgsr2DispatchInfo sDsp;
+        memset(&sDsp, 0, sizeof(sDsp));
+        sDsp.structSize = sizeof(sDsp);
+        sDsp.commandBuffer = dispatchInfo->commandBuffer;
+        sDsp.color = dispatchInfo->colorIn;
+        sDsp.depth = dispatchInfo->depth;
+        sDsp.motionVectors = dispatchInfo->motionVectors;
+        sDsp.output = dispatchInfo->colorOut;
+        sDsp.renderSize = (FfxVkPortableExtent2D){dispatchInfo->inputExtent.width, dispatchInfo->inputExtent.height};
+        sDsp.displaySize = (FfxVkPortableExtent2D){dispatchInfo->outputExtent.width, dispatchInfo->outputExtent.height};
+        sDsp.jitterOffset = (FfxVkPortableFloat2){dispatchInfo->jitterOffsetX, dispatchInfo->jitterOffsetY};
+        sDsp.motionVectorScale = (FfxVkPortableFloat2){
+            (float)dispatchInfo->inputExtent.width,
+            (float)dispatchInfo->inputExtent.height
+        };
+        sDsp.preExposure = 1.0f;
+        sDsp.cameraNear = 0.1f;
+        sDsp.cameraFar = 1000.0f;
+        sDsp.reset = dispatchInfo->resetHistory ? VK_TRUE : VK_FALSE;
+        if (ffxVkSgsr2Dispatch(ctx->sgsr2Context, &sDsp) != FFX_VK_PORTABLE_OK)
+            return VK_ERROR_UNKNOWN;
+        break;
+    }
+    case FFX_VK_UPSCALER_NIS: {
+        FfxVkNisDispatchInfo nDsp;
+        memset(&nDsp, 0, sizeof(nDsp));
+        nDsp.structSize = sizeof(nDsp);
+        nDsp.commandBuffer = dispatchInfo->commandBuffer;
+        nDsp.color = dispatchInfo->colorIn;
+        nDsp.output = dispatchInfo->colorOut;
+        nDsp.renderSize = (FfxVkPortableExtent2D){dispatchInfo->inputExtent.width, dispatchInfo->inputExtent.height};
+        nDsp.displaySize = (FfxVkPortableExtent2D){dispatchInfo->outputExtent.width, dispatchInfo->outputExtent.height};
+        nDsp.sharpness = dispatchInfo->sharpness;
+        nDsp.preExposure = 1.0f;
+        if (ffxVkNisDispatch(ctx->nisContext, &nDsp) != FFX_VK_PORTABLE_OK)
+            return VK_ERROR_UNKNOWN;
+        break;
+    }
     default:
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
@@ -584,6 +720,14 @@ void ffxVkUnifiedSrDestroy(FfxVkUnifiedSrContext *ctx)
         }
         ffxVkXessDestroyPipeline(ctx->createInfo.device, &ctx->xessPipeline);
         ffxVkDlssDestroyPipeline(ctx->createInfo.device, &ctx->dlssPipeline);
+        if (ctx->sgsr2Context != NULL) {
+            ffxVkSgsr2Destroy(ctx->sgsr2Context);
+            ctx->sgsr2Context = NULL;
+        }
+        if (ctx->nisContext != NULL) {
+            ffxVkNisDestroy(ctx->nisContext);
+            ctx->nisContext = NULL;
+        }
     }
 
     ctx->initialized = 0;

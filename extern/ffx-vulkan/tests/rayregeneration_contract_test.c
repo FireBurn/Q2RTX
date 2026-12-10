@@ -122,6 +122,17 @@ int main(void) {
     assert((issues & FFX_VK_RR_VALIDATION_IMAGE_FORMAT) != 0);
 
     inputs.ambientOcclusion = image(VK_FORMAT_R8_UNORM);
+    inputs.dispatchFlags = FFX_VK_RR_DISPATCH_FLAG_STANDALONE_OCCLUSION |
+        FFX_VK_RR_DISPATCH_FLAG_NON_ENCODED_ALBEDO |
+        FFX_VK_RR_DISPATCH_FLAG_DLSS_RR_PRESET_F;
+    inputs.signalFlags = FFX_VK_RR_SIGNAL_AMBIENT_OCCLUSION |
+        FFX_VK_RR_SIGNAL_SPECULAR_OCCLUSION;
+    inputs.specularOcclusion = image(VK_FORMAT_R8_UNORM);
+    assert(ffxVkRayRegenerationValidateInputs(&inputs, &issues) ==
+        FFX_VK_PORTABLE_OK);
+    assert(issues == FFX_VK_RR_VALIDATION_NONE);
+
+    inputs.dispatchFlags = 0u;
     inputs.signalFlags = 1u << 31;
     assert(ffxVkRayRegenerationValidateInputs(&inputs, &issues) ==
         FFX_VK_PORTABLE_ERROR_INVALID_ARGUMENT);

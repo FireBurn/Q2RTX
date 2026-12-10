@@ -10,14 +10,28 @@ file before the portability changes below, while `CURRENT_SHA256SUMS` records
 the complete patched source subset used by the build.
 
 The current algorithm reference is AMD FSR SDK tag `v2.3.0`, commit
-`60f4ea81909200d8542eca14dccb2628b763a9a3`, released 2026-06-24. Its relevant
-FSR 3 Upscaler 3.1.5, Frame Interpolation 3.1.6, and Optical Flow source files
-also carry individual MIT notices. The repository-level 2.3 license is more
+`60f4ea81909200d8542eca14dccb2628b763a9a3`, released 2026-06-24, updated with
+the MIT-licensed FSR 3.1.6 upscaler reprojection fix from FSR SDK `v2.4.0`
+(`ffx_fsr3upscaler_reproject.h` using `PreviousFrameUpscaleSize()` in the
+FP16 history sampler path, plus `FFX_FSR3UPSCALER_VERSION_PATCH` bumped to `6`).
+Its relevant FSR 3 Upscaler 3.1.6, Frame Interpolation 3.1.6, and Optical Flow source files
+also carry individual MIT notices. The repository-level 2.3/2.4 license is more
 restrictive for files without an overriding notice and for signed binaries.
 Every imported 2.3 file must therefore be checked individually. Do not import,
 redistribute, or derive source from the signed FSR DLLs.
 
-Files outside `upstream/` are original MIT-licensed module work.
+Files outside `upstream/` are original MIT-licensed module work, except for
+marked third-party permissive adaptations documented in `NOTICE.md`:
+
+- **NVIDIA DLSS 5 Neural Rendering (`DLSSNR-AMD`)**: Adapted exclusively from
+  `https://gitlab.com/mochizuki0323/DLSSNR-AMD` (MIT License,
+  `Copyright (c) 2026 mochizuki0323`), pinned at commit
+  `94190508acf079c8aa330c7bd2d778fdc0ca24b9`. Adapted trees live under
+  `tools/dlssnr/` (offline weight extraction & pack verification),
+  `shaders/dlssnr/` (FP8 CoopMat, FP16 CoopMat, and clean-room `NR_SOFT_MMA=1`
+  Wave32 software-MMA compute shaders + linear/sRGB bridge passes), and
+  `src/dlssnr/` (Vulkan graph planner & runtime). No proprietary NVIDIA weights
+  or DLLs are committed, and no non-commercial downstream forks are used.
 
 ## Implemented 1.1.4 host baseline
 

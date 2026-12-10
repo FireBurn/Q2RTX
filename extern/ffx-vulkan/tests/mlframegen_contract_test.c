@@ -30,13 +30,18 @@ int main(void)
     assert(fabsf(ffxVkMlFrameGenGetInterpolationFactor(FFX_VK_MLFRAMEGEN_MODE_4X, 0) - 0.25f) < 1e-5f);
     assert(fabsf(ffxVkMlFrameGenGetInterpolationFactor(FFX_VK_MLFRAMEGEN_MODE_4X, 1) - 0.50f) < 1e-5f);
     assert(fabsf(ffxVkMlFrameGenGetInterpolationFactor(FFX_VK_MLFRAMEGEN_MODE_4X, 2) - 0.75f) < 1e-5f);
+    assert(fabsf(ffxVkMlFrameGenGetInterpolationFactor(FFX_VK_MLFRAMEGEN_MODE_5X, 0) - 0.20f) < 1e-5f);
+    assert(fabsf(ffxVkMlFrameGenGetInterpolationFactor(FFX_VK_MLFRAMEGEN_MODE_5X, 3) - 0.80f) < 1e-5f);
+    assert(fabsf(ffxVkMlFrameGenGetInterpolationFactor(FFX_VK_MLFRAMEGEN_MODE_6X, 0) - (1.0f / 6.0f)) < 1e-5f);
+    assert(fabsf(ffxVkMlFrameGenGetInterpolationFactor(FFX_VK_MLFRAMEGEN_MODE_6X, 4) - (5.0f / 6.0f)) < 1e-5f);
 
     /* 2. Test CreateInfo validation */
     FfxVkMlFrameGenCreateInfo createInfo;
     memset(&createInfo, 0, sizeof(createInfo));
     createInfo.structSize = sizeof(FfxVkMlFrameGenCreateInfo);
     createInfo.contractVersion = FFX_VK_MLFRAMEGEN_CONTRACT_VERSION;
-    createInfo.mode = FFX_VK_MLFRAMEGEN_MODE_2X;
+    createInfo.mode = FFX_VK_MLFRAMEGEN_MODE_6X;
+    createInfo.flags = FFX_VK_MLFRAMEGEN_FLAG_DRIVER_ASSISTED_PACING | FFX_VK_MLFRAMEGEN_FLAG_UI_RECOMPOSITION_B;
     createInfo.tier = FFX_VK_MLFRAMEGEN_TIER_INT8_DOT4;
     createInfo.displaySize.width = 1920;
     createInfo.displaySize.height = 1080;

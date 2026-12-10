@@ -4,6 +4,7 @@
  */
 
 #include "ffx_vk_portable.h"
+#include "ffx_vk_memory_utils.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic ignored "-Wmissing-braces"
@@ -182,20 +183,14 @@ static uint32_t findMemoryType(
     VkPhysicalDeviceMemoryProperties properties{};
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &properties);
 
-    uint32_t fallback = UINT32_MAX;
-    for (uint32_t index = 0; index < properties.memoryTypeCount; ++index) {
-        if (!(allowedTypes & (1u << index)))
-            continue;
-        const VkMemoryPropertyFlags flags = properties.memoryTypes[index].propertyFlags;
-        if (deviceCoherentMemoryEnabled != VK_TRUE &&
-            (flags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD))
-            continue;
-        if (fallback == UINT32_MAX)
-            fallback = index;
-        if (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-            return index;
-    }
-    return fallback;
+    const uint32_t preferred = ffxVkSelectMemoryTypeIndex(
+        &properties, allowedTypes, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        deviceCoherentMemoryEnabled, nullptr);
+    if (preferred != UINT32_MAX)
+        return preferred;
+
+    return ffxVkSelectMemoryTypeIndex(
+        &properties, allowedTypes, 0u, deviceCoherentMemoryEnabled, nullptr);
 }
 
 static VkFormat toVkFormat(FfxSurfaceFormat format)

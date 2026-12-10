@@ -10,7 +10,7 @@
 
 static_assert(FFX_FSR3UPSCALER_VERSION_MAJOR == 3);
 static_assert(FFX_FSR3UPSCALER_VERSION_MINOR == 1);
-static_assert(FFX_FSR3UPSCALER_VERSION_PATCH == 5);
+static_assert(FFX_FSR3UPSCALER_VERSION_PATCH == 6);
 
 // The imported SDK's default context is an array of uint32_t values.  Linux
 // needs the widened 1 MiB opaque allocation because the private scheduler

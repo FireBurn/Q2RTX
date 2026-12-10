@@ -38,6 +38,15 @@ int main(void)
     assert(ffxVkXessGetInputResolution(FFX_VK_XESS_QUALITY_PERFORMANCE, display, &input));
     assert(input.width == 558 && input.height == 314);
 
+    assert(ffxVkXessGetInputResolution(FFX_VK_XESS_QUALITY_ULTRA_QUALITY, display, &input));
+    assert(input.width == 854 && input.height == 480);
+
+    assert(ffxVkXessGetInputResolution(FFX_VK_XESS_QUALITY_ULTRA_QUALITY_PLUS, display, &input));
+    assert(input.width == 986 && input.height == 554);
+
+    assert(ffxVkXessGetInputResolution(FFX_VK_XESS_QUALITY_NATIVE_AA, display, &input));
+    assert(input.width == 1280 && input.height == 720);
+
     /* 2. Test layer metadata and U-Net topology */
     assert(ffxVkXessGetTotalWeightBytes() == 253280);
     const FfxVkXessLayerMeta *m0 = ffxVkXessGetLayerMeta(FFX_VK_XESS_LAYER_I10);

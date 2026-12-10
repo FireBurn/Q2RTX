@@ -99,6 +99,13 @@ FfxVkPortableResult ffxVkRayRegenerationValidateInputs(
         FFX_VK_RR_SIGNAL_INDIRECT_SPECULAR |
         FFX_VK_RR_SIGNAL_DOMINANT_LIGHT_VISIBILITY;
 
+    const uint32_t occlusion_signals = FFX_VK_RR_SIGNAL_AMBIENT_OCCLUSION |
+        FFX_VK_RR_SIGNAL_SPECULAR_OCCLUSION;
+    const uint32_t known_dispatch_flags =
+        FFX_VK_RR_DISPATCH_FLAG_STANDALONE_OCCLUSION |
+        FFX_VK_RR_DISPATCH_FLAG_NON_ENCODED_ALBEDO |
+        FFX_VK_RR_DISPATCH_FLAG_DLSS_RR_PRESET_F;
+
     if (!issues)
         return FFX_VK_PORTABLE_ERROR_INVALID_POINTER;
     *issues = FFX_VK_RR_VALIDATION_NONE;
@@ -110,10 +117,17 @@ FfxVkPortableResult ffxVkRayRegenerationValidateInputs(
     if (!inputs->renderSize.width || !inputs->renderSize.height)
         result |= FFX_VK_RR_VALIDATION_ZERO_EXTENT;
 
-    /* AO and specular occlusion are optional additions. A real RR provider
-     * requires at least one primary radiance or dominant-light signal. */
-    if (!(inputs->signalFlags & primary_signals))
-        result |= FFX_VK_RR_VALIDATION_REQUIRED_SIGNAL;
+    /* FSR RR 1.2.1 permits standalone AO / specular occlusion denoising when
+     * explicitly requested; otherwise require a primary radiance/light signal. */
+    if ((inputs->dispatchFlags & ~known_dispatch_flags) != 0u)
+        result |= FFX_VK_RR_VALIDATION_SIGNAL_FLAGS;
+    if (inputs->dispatchFlags & FFX_VK_RR_DISPATCH_FLAG_STANDALONE_OCCLUSION) {
+        if (!(inputs->signalFlags & (primary_signals | occlusion_signals)))
+            result |= FFX_VK_RR_VALIDATION_REQUIRED_SIGNAL;
+    } else {
+        if (!(inputs->signalFlags & primary_signals))
+            result |= FFX_VK_RR_VALIDATION_REQUIRED_SIGNAL;
+    }
     if (inputs->signalFlags & ~known_signals)
         result |= FFX_VK_RR_VALIDATION_SIGNAL_FLAGS;
     if ((inputs->checkerboardSignalFlags & ~known_signals) ||

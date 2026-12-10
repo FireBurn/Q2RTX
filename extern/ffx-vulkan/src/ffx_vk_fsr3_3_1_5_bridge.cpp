@@ -12,6 +12,7 @@
 #include "ffx_vk_fsr3_3_1_5_bundle.h"
 #include "ffx_vk_fsr3_3_1_5_descriptor.h"
 #include "ffx_vk_fsr3_3_1_5_pipeline.h"
+#include "ffx_vk_memory_utils.h"
 
 #include "ffx_interface.h"
 
@@ -180,12 +181,7 @@ static uint32_t find_memory_type(VkPhysicalDevice physicalDevice, uint32_t typeB
 {
     VkPhysicalDeviceMemoryProperties properties{};
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &properties);
-    for (uint32_t index = 0; index < properties.memoryTypeCount; ++index) {
-        if ((typeBits & (1u << index)) &&
-            (properties.memoryTypes[index].propertyFlags & required) == required)
-            return index;
-    }
-    return UINT32_MAX;
+    return ffxVkSelectMemoryTypeIndex(&properties, typeBits, required, VK_FALSE, nullptr);
 }
 
 static void destroy_resource(FfxVkFsr3_3_1_5Bridge* bridge, BridgeResource* resource)
@@ -915,6 +911,24 @@ extern "C" void ffxVkFsr3_3_1_5BridgeRetireFrame(FfxVkFsr3_3_1_5Bridge* bridge,
         destroy_descriptor_set(item.get());
     for (const std::unique_ptr<BridgeConstantBuffer>& item : constantBuffers)
         destroy_constant_buffer(bridge, item.get());
+}
+
+extern "C" void ffxVkFsr3_3_1_5BridgeGetTransientCounts(
+    const FfxVkFsr3_3_1_5Bridge* bridge,
+    uint32_t* outConstantBuffers,
+    uint32_t* outDescriptorSets)
+{
+    uint32_t cbCount = 0u;
+    uint32_t dsCount = 0u;
+    if (bridge) {
+        std::lock_guard<std::mutex> lock(const_cast<FfxVkFsr3_3_1_5Bridge*>(bridge)->mutex);
+        cbCount = static_cast<uint32_t>(bridge->constantBuffers.size());
+        dsCount = static_cast<uint32_t>(bridge->descriptorSets.size());
+    }
+    if (outConstantBuffers)
+        *outConstantBuffers = cbCount;
+    if (outDescriptorSets)
+        *outDescriptorSets = dsCount;
 }
 
 extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeCreateResource(
