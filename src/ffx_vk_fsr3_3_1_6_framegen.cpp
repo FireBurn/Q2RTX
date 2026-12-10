@@ -4,6 +4,7 @@
  */
 
 #include "ffx_vk_fsr3_3_1_5_bridge.h"
+#include "ffx_vk_memory_utils.h"
 
 #include "ffx_interface.h"
 #include "ffx_frameinterpolation.h"
@@ -98,12 +99,7 @@ static uint32_t find_memory_type(VkPhysicalDevice physicalDevice, uint32_t bits,
 {
     VkPhysicalDeviceMemoryProperties properties{};
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &properties);
-    for (uint32_t index = 0u; index < properties.memoryTypeCount; ++index) {
-        if ((bits & (1u << index)) != 0u &&
-            (properties.memoryTypes[index].propertyFlags & required) == required)
-            return index;
-    }
-    return UINT32_MAX;
+    return ffxVkSelectMemoryTypeIndex(&properties, bits, required, VK_FALSE, nullptr);
 }
 
 static bool make_shared_image(VkPhysicalDevice physicalDevice, VkDevice device,

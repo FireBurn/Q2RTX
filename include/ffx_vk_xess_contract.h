@@ -29,14 +29,15 @@ typedef enum FfxVkXessPath {
     FFX_VK_XESS_PATH_GENERIC_COMPUTE = 3     /* Fallback FP16/FP32 compute path */
 } FfxVkXessPath;
 
-/* XeSS Quality Presets */
+/* XeSS Quality Presets (XeSS 2.x / 3.0.2 aligned) */
 typedef enum FfxVkXessQuality {
     FFX_VK_XESS_QUALITY_ULTRA_QUALITY_PLUS = 0, /* ~1.3x scale */
     FFX_VK_XESS_QUALITY_ULTRA_QUALITY = 1,      /* ~1.5x scale */
     FFX_VK_XESS_QUALITY_QUALITY = 2,            /* ~1.7x scale (e.g. 753x424 -> 1280x720) */
     FFX_VK_XESS_QUALITY_BALANCED = 3,           /* ~2.0x scale */
     FFX_VK_XESS_QUALITY_PERFORMANCE = 4,        /* ~2.3x scale */
-    FFX_VK_XESS_QUALITY_ULTRA_PERFORMANCE = 5   /* ~3.0x scale */
+    FFX_VK_XESS_QUALITY_ULTRA_PERFORMANCE = 5,  /* ~3.0x scale */
+    FFX_VK_XESS_QUALITY_NATIVE_AA = 6           /* 1.0x native anti-aliasing (XeSS 3.0+) */
 } FfxVkXessQuality;
 
 /* Feature and capability flags */

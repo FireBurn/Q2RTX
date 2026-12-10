@@ -141,6 +141,9 @@ void ffxVkFsr3_3_1_5BridgeBeginFrame(FfxVkFsr3_3_1_5Bridge* bridge,
                                      uint64_t frameId);
 void ffxVkFsr3_3_1_5BridgeRetireFrame(FfxVkFsr3_3_1_5Bridge* bridge,
                                       uint64_t completedFrameId);
+void ffxVkFsr3_3_1_5BridgeGetTransientCounts(const FfxVkFsr3_3_1_5Bridge* bridge,
+                                              uint32_t* outConstantBuffers,
+                                              uint32_t* outDescriptorSets);
 
 /* Resolve an API resource token returned by the bridge to its native image.
  * The bridge retains ownership; callers may use this only while the resource

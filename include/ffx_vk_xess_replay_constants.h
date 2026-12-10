@@ -39,7 +39,8 @@ static inline int ffxVkXeSSReplayExtentForOutput(uint32_t width, uint32_t height
 
 /* Derives input resolution for any display resolution and quality preset.
  * Preset values: 0 = Native AA (1.0x), 1 = Quality (1.7x), 2 = Balanced (2.0x),
- * 3 = Performance (2.3x), 4 = Ultra Performance (3.0x).
+ * 3 = Performance (2.3x), 4 = Ultra Performance (3.0x),
+ * 5 = Ultra Quality (1.5x), 6 = Ultra Quality Plus (1.3x).
  */
 static inline int ffxVkXeSSReplayExtentForOutputAndQuality(uint32_t width, uint32_t height,
     int quality, FfxVkXeSSReplayExtent *extent)
@@ -63,6 +64,8 @@ static inline int ffxVkXeSSReplayExtentForOutputAndQuality(uint32_t width, uint3
     case 2: /* Balanced */ scale = 2.0f; break;
     case 3: /* Performance */ scale = 2.3f; break;
     case 4: /* Ultra Performance */ scale = 3.0f; break;
+    case 5: /* Ultra Quality (XeSS 3.0) */ scale = 1.5f; break;
+    case 6: /* Ultra Quality Plus (XeSS 3.0) */ scale = 1.3f; break;
     default: scale = 1.7f; break;
     }
     uint32_t inW = (uint32_t)ceilf((float)width / scale);

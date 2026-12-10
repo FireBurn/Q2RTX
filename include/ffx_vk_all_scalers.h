@@ -23,6 +23,8 @@
 #include "ffx_vk_xess_recovered.h"
 #include "ffx_vk_dlss_contract.h"
 #include "ffx_vk_fsr4_v07.h"
+#include "ffx_vk_sgsr2.h"
+#include "ffx_vk_nis.h"
 #include "ffx_vk_rayregeneration_contract.h"
 #include "ffx_vk_framegeneration_presenter.h"
 
@@ -72,9 +74,9 @@ static inline FfxVkMasterScalerInfo ffxVkGetScalerInfo(FfxVkMasterScalerId id)
         info.supports_framegen = true;
         break;
     case FFX_VK_SCALER_FSR3_1_5:
-        info.name = "AMD FidelityFX Super Resolution 3.1.5 (FSR 3.1.5)";
+        info.name = "AMD FidelityFX Super Resolution 3.1.6 (FSR 3.1.6)";
         info.vendor = "AMD";
-        info.algorithm = "Public SDK 2.3 Temporal Pipeline";
+        info.algorithm = "SDK 2.4.0 Temporal Pipeline";
         info.works_on_amd = true;
         info.works_on_nvidia = true;
         info.works_on_intel = true;
@@ -82,9 +84,9 @@ static inline FfxVkMasterScalerInfo ffxVkGetScalerInfo(FfxVkMasterScalerId id)
         info.supports_framegen = true;
         break;
     case FFX_VK_SCALER_INTEL_XESS:
-        info.name = "Intel XeSS 2.0.2 (Quality INT8/DP4a U-Net / spatial fallback)";
+        info.name = "Intel XeSS 2.0.2 / 3.0 (Quality INT8/DP4a U-Net / spatial fallback)";
         info.vendor = "Intel";
-        info.algorithm = "Recovered XeSS 2.0.2 Quality 14-pass INT8/DP4a U-Net (540p/720p/1080p); spatial fallback elsewhere";
+        info.algorithm = "Recovered XeSS 2.0.2 Quality 14-pass INT8/DP4a U-Net + XeSS 3.0.2 presets; spatial fallback elsewhere";
         info.works_on_amd = true;
         info.works_on_nvidia = true;
         info.works_on_intel = true;
@@ -92,9 +94,9 @@ static inline FfxVkMasterScalerInfo ffxVkGetScalerInfo(FfxVkMasterScalerId id)
         info.supports_framegen = true;
         break;
     case FFX_VK_SCALER_NVIDIA_DLSS:
-        info.name = "NVIDIA DLSS 4 / d4r (Model K Swin Transformer)";
+        info.name = "NVIDIA DLSS 4.5 / d4r (Models E / J / K / M / L)";
         info.vendor = "NVIDIA / d4r";
-        info.algorithm = "Native Vulkan DLSS 4 Model K Swin Transformer (4-stage neural pipeline, 8x8 windowed attention, DFN 5x5 reconstruction)";
+        info.algorithm = "Native Vulkan DLSS 4.5 Swin Transformer (Models E/J/K/M/L + RR Preset F + 5x/6x MFG)";
         info.works_on_amd = true;
         info.works_on_nvidia = true;
         info.works_on_intel = true;
@@ -111,10 +113,50 @@ static inline FfxVkMasterScalerInfo ffxVkGetScalerInfo(FfxVkMasterScalerId id)
         info.supports_drs = true;
         info.supports_framegen = true;
         break;
+    case FFX_VK_SCALER_QUALCOMM_SGSR2:
+        info.name = "Qualcomm Snapdragon Game Super Resolution 2 (SGSR 2)";
+        info.vendor = "Qualcomm";
+        info.algorithm = "2-Pass Temporal Compute (YCoCg 11-11-10 + Fast Lanczos)";
+        info.works_on_amd = true;
+        info.works_on_nvidia = true;
+        info.works_on_intel = true;
+        info.supports_drs = true;
+        info.supports_framegen = true;
+        break;
+    case FFX_VK_SCALER_NVIDIA_NIS:
+        info.name = "NVIDIA Image Scaling v1.0.3 (NIS)";
+        info.vendor = "NVIDIA";
+        info.algorithm = "Single-Pass 6-Tap Directional Polyphase & Adaptive Sharpening";
+        info.works_on_amd = true;
+        info.works_on_nvidia = true;
+        info.works_on_intel = true;
+        info.supports_drs = true;
+        info.supports_framegen = true;
+        break;
     default:
         break;
     }
     return info;
+}
+
+static inline unsigned ffxVkScalerAvailableMaskFromCaps(const FfxVkGpuCapabilities *caps)
+{
+    unsigned mask =
+        (1u << FFX_VK_SCALER_OFF) |
+        (1u << FFX_VK_SCALER_FSR3_1_4) |
+        (1u << FFX_VK_SCALER_FSR3_1_5) |
+        (1u << FFX_VK_SCALER_UNIFIED_AUTO) |
+        (1u << FFX_VK_SCALER_QUALCOMM_SGSR2) |
+        (1u << FFX_VK_SCALER_NVIDIA_NIS);
+    if (!caps)
+        return mask;
+    if (caps->supportedUpscalersBitmask & (1u << FFX_VK_UPSCALER_FSR4))
+        mask |= (1u << FFX_VK_SCALER_FSR4_NEURAL);
+    if (caps->supportedUpscalersBitmask & (1u << FFX_VK_UPSCALER_XESS))
+        mask |= (1u << FFX_VK_SCALER_INTEL_XESS);
+    if (caps->supportedUpscalersBitmask & (1u << FFX_VK_UPSCALER_DLSS))
+        mask |= (1u << FFX_VK_SCALER_NVIDIA_DLSS);
+    return mask;
 }
 
 #if defined(__cplusplus)

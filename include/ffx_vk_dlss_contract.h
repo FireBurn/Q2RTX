@@ -29,7 +29,9 @@ typedef enum FfxVkDlssModel {
     FFX_VK_DLSS_MODEL_4_SWIN_K = 1,              /* DLSS 4 Swin transformer (preset K) */
     FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M = 2,     /* DLSS 4.5 transformer (preset M) */
     FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_L = 3,     /* DLSS 4.5 Ultra Performance transformer (preset L) */
-    FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING = 4      /* DLSS 5 Neural Rendering / Reconstruction */
+    FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING = 4,    /* DLSS 5 Neural Rendering / Reconstruction */
+    FFX_VK_DLSS_MODEL_4_SWIN_J = 5,              /* DLSS 4 initial Transformer model (preset J) */
+    FFX_VK_DLSS_MODEL_4_5_RR_TRANSFORMER_F = 6   /* DLSS 4.5 Ray Reconstruction Transformer (preset F, SDK 310.9.1+) */
 } FfxVkDlssModel;
 
 typedef enum FfxVkDlssPreset {
@@ -66,7 +68,9 @@ typedef enum FfxVkDlssFlagBits {
     /* Input color is linear HDR */
     FFX_VK_DLSS_FLAG_HDR_INPUT = 1u << 7,
     /* Inverted depth convention: 1.0 at near plane, 0.0 at far plane */
-    FFX_VK_DLSS_FLAG_INVERTED_DEPTH = 1u << 8
+    FFX_VK_DLSS_FLAG_INVERTED_DEPTH = 1u << 8,
+    /* Frame Generation UI Recomposition Preset B (DLSS SDK 310.6.0+) */
+    FFX_VK_DLSS_FLAG_FG_UI_RECOMPOSITION_B = 1u << 9
 } FfxVkDlssFlagBits;
 
 typedef enum FfxVkDlssValidationIssueBits {
@@ -175,6 +179,10 @@ FfxVkPortableResult ffxVkDlssGetOptimalRenderResolution(
 const char* ffxVkDlssGetModelName(FfxVkDlssModel model);
 const char* ffxVkDlssGetArchName(FfxVkDlssGpuArch arch);
 
+/* Return the NVIDIA DLSS 4.5 / SDK 310.9+ recommended model preset for a given quality mode
+ * (DLAA/Quality/Balanced -> K, Performance -> M, Ultra Performance -> L). */
+FfxVkDlssModel ffxVkDlssRecommendedModelForPreset(FfxVkDlssPreset preset);
+
 #define FFX_VK_DLSS_DESCRIPTOR_SET_COUNT 4
 #define FFX_VK_DLSS_STAGE_COUNT 4
 
@@ -211,6 +219,7 @@ typedef struct FfxVkDlssPipeline {
     uint32_t currentSetIndex;
     bool hasPretrainedWeights;
     size_t weightsSizeBytes;
+    FfxVkDlssModel activeModel;
 
     /* Multi-pass d4r neural compute pipeline stages */
     bool multiPassAvailable;
@@ -243,6 +252,11 @@ FfxVkPortableResult ffxVkDlssPipelineSetModel(
     FfxVkDlssPipeline* pipeline,
     const void* modelContainerData,
     size_t modelContainerSizeBytes);
+
+/* Configure the active DLSS transformer/CNN preset (K, M, L, E) for subsequent dispatches. */
+FfxVkPortableResult ffxVkDlssPipelineSetActiveModel(
+    FfxVkDlssPipeline* pipeline,
+    FfxVkDlssModel model);
 
 /* Execute DLSS / d4r Swin Transformer reconstruction compute dispatch (fast single-pass) */
 FfxVkPortableResult ffxVkDlssExecuteDispatch(

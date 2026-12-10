@@ -1495,6 +1495,36 @@ int main()
                 ffxVkFsr3_3_1_5DestroyBridge(bridge);
                 goto cleanup;
             }
+            /* Verify bridge transient buffers & descriptor sets retire cleanly across frames */
+            {
+                uint32_t cbData[4] = {1u, 2u, 3u, 4u};
+                FfxConstantBuffer staged{};
+                uint32_t cbsBefore = 0u, dsBefore = 0u;
+                uint32_t cbs = 0u, ds = 0u;
+                ffxVkFsr3_3_1_5BridgeGetTransientCounts(bridge, &cbsBefore, &dsBefore);
+                ffxVkFsr3_3_1_5BridgeBeginFrame(bridge, 42u);
+                if (!expect(ffxVkFsr3_3_1_5BridgeStageConstantBufferData(
+                                &backend, cbData, sizeof(cbData), &staged) == FFX_OK,
+                            "stage test constant buffer for retirement check")) {
+                    vkDestroyCommandPool(device, commandPool, nullptr);
+                    ffxVkFsr3_3_1_5DestroyBridge(bridge);
+                    goto cleanup;
+                }
+                ffxVkFsr3_3_1_5BridgeGetTransientCounts(bridge, &cbs, &ds);
+                if (!expect(cbs == cbsBefore + 1u, "transient CB count rises when frame is active")) {
+                    vkDestroyCommandPool(device, commandPool, nullptr);
+                    ffxVkFsr3_3_1_5DestroyBridge(bridge);
+                    goto cleanup;
+                }
+                ffxVkFsr3_3_1_5BridgeRetireFrame(bridge, 42u);
+                ffxVkFsr3_3_1_5BridgeGetTransientCounts(bridge, &cbs, &ds);
+                if (!expect(cbs == cbsBefore && ds == dsBefore,
+                            "transient CB and descriptor counts return to baseline after RetireFrame")) {
+                    vkDestroyCommandPool(device, commandPool, nullptr);
+                    ffxVkFsr3_3_1_5DestroyBridge(bridge);
+                    goto cleanup;
+                }
+            }
             for (const FfxResourceInternal resource : frameResources) {
                 if (!expect(ffxVkFsr3_3_1_5BridgeDestroyResource(
                                 &backend, resource, 1u) == FFX_OK,

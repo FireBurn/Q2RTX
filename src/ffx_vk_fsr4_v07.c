@@ -23,6 +23,7 @@
 //     bind 43      UNIFORM_BUFFER          b0 (MLSR_Optimized_Constants / cbRCAS / etc.)
 
 #include "ffx_vk_fsr4_v07.h"
+#include "ffx_vk_memory_utils.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -461,10 +462,7 @@ static uint32_t findMemType(VkPhysicalDevice phys, uint32_t bits, VkMemoryProper
 {
     VkPhysicalDeviceMemoryProperties p;
     vkGetPhysicalDeviceMemoryProperties(phys, &p);
-    for (uint32_t i = 0; i < p.memoryTypeCount; i++)
-        if ((bits & (1u<<i)) && (p.memoryTypes[i].propertyFlags & f) == f)
-            return i;
-    return UINT32_MAX;
+    return ffxVkSelectMemoryTypeIndex(&p, bits, f, VK_FALSE, NULL);
 }
 
 static int hasDeviceExtension(VkPhysicalDevice physicalDevice, const char* name)

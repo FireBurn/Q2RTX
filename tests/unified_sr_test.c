@@ -16,6 +16,8 @@ int main(void)
     assert(strcmp(ffxVkUnifiedSrGetUpscalerName(FFX_VK_UPSCALER_FSR4), "AMD FidelityFX Super Resolution 4 (INT8/DOT4)") == 0);
     assert(strcmp(ffxVkUnifiedSrGetUpscalerName(FFX_VK_UPSCALER_DLSS), "DLSS spatial prototype") == 0);
     assert(strcmp(ffxVkUnifiedSrGetUpscalerName(FFX_VK_UPSCALER_XESS), "XeSS spatial prototype") == 0);
+    assert(strstr(ffxVkUnifiedSrGetUpscalerName(FFX_VK_UPSCALER_SGSR2), "SGSR 2") != NULL);
+    assert(strstr(ffxVkUnifiedSrGetUpscalerName(FFX_VK_UPSCALER_NIS), "Image Scaling") != NULL);
 
     assert(strstr(ffxVkUnifiedSrGetGpuTierName(FFX_VK_GPU_TIER_GENERIC_COMPUTE), "Generic Compute") != NULL);
     assert(strstr(ffxVkUnifiedSrGetGpuTierName(FFX_VK_GPU_TIER_INT8_DOT4), "Integer Dot Product") != NULL);
@@ -155,6 +157,12 @@ int main(void)
     assert(ffxVkUnifiedSrGetReadiness(&ctx, NULL) == VK_ERROR_INITIALIZATION_FAILED);
     assert(ffxVkUnifiedSrDispatch(&ctx, &dispatchInfo) == VK_ERROR_INITIALIZATION_FAILED);
     ctx.activeUpscaler = FFX_VK_UPSCALER_DLSS;
+    assert(ffxVkUnifiedSrDispatch(&ctx, &dispatchInfo) == VK_ERROR_INITIALIZATION_FAILED);
+    ctx.activeUpscaler = FFX_VK_UPSCALER_SGSR2;
+    assert(ffxVkUnifiedSrGetReadiness(&ctx, NULL) == VK_ERROR_INITIALIZATION_FAILED);
+    assert(ffxVkUnifiedSrDispatch(&ctx, &dispatchInfo) == VK_ERROR_INITIALIZATION_FAILED);
+    ctx.activeUpscaler = FFX_VK_UPSCALER_NIS;
+    assert(ffxVkUnifiedSrGetReadiness(&ctx, NULL) == VK_ERROR_INITIALIZATION_FAILED);
     assert(ffxVkUnifiedSrDispatch(&ctx, &dispatchInfo) == VK_ERROR_INITIALIZATION_FAILED);
 
     /* Fake handles exercise rejection before any Vulkan call. A pipeline

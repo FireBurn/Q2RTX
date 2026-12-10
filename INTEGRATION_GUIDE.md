@@ -2,7 +2,7 @@
 
 A modern, vendor-neutral, portable Vulkan Super Resolution and Frame Generation framework.
 
-This guide explains how external Vulkan game engines and applications can integrate `UniversalScalers-Vulkan` to support AMD FSR 3, official AMD FSR 4.1.2 (including native RDNA2/Navi2 support), Intel XeSS, and NVIDIA DLSS 4 / AMD `d4r` across all GPU vendors without proprietary runtime locks or DirectX/Wine dependencies.
+This guide explains how external Vulkan game engines and applications can integrate `UniversalScalers-Vulkan` to support **AMD FSR 3.1.6**, official **AMD FSR 4.1.2** (including native RDNA2/Navi2 support), **Intel XeSS 2.0.2 / 3.0.2**, **NVIDIA DLSS 4.5 / AMD `d4r` (Presets E/J/K/M/L + 5x/6x MFG + RR Preset F)**, **Qualcomm SGSR 2**, and **NVIDIA Image Scaling v1.0.3 (NIS)** (plus **FSR RR 1.2.1** & **MLFG 4.0.2 / Swapchain 4.0.0** contracts) across all GPU vendors without proprietary runtime locks or DirectX/Wine dependencies.
 
 ---
 
@@ -15,14 +15,16 @@ This guide explains how external Vulkan game engines and applications can integr
 | `ffx-vulkan::unified-sr` | [`ffx_vk_unified_sr.h`](include/ffx_vk_unified_sr.h) | **Recommended**: Single umbrella API that automatically detects GPU capabilities and routes to optimal upscaler | Cross-vendor (AMD, NVIDIA, Intel) |
 | `ffx-vulkan::all-scalers` | [`ffx_vk_all_scalers.h`](include/ffx_vk_all_scalers.h) | Master single-header entrypoint with comprehensive query functions and scaler catalog | Cross-vendor (AMD, NVIDIA, Intel) |
 | `ffx-vulkan::portable` | [`ffx_vk_portable.h`](include/ffx_vk_portable.h) | Core Vulkan portable types (`FfxVkPortableImage`, device abstractions) | All Vulkan 1.2+ GPUs |
-| `ffx-vulkan::fsr3-vk-backend-1.1.4` | [`ffx_vk_portable.h`](include/ffx_vk_portable.h) | Native Vulkan FSR 3.1.4 / 3.1.5 temporal upscaling compute pipeline | Generic Compute (any GPU) |
-| `ffx-vulkan::fsr3-vk-framegeneration-3.1.6` | [`ffx_vk_fsr3_3_1_5_bridge.h`](include/ffx_vk_fsr3_3_1_5_bridge.h) | Native Vulkan Optical Flow & Frame Interpolation compute pipeline | Generic Compute (any GPU) |
+| `ffx-vulkan::fsr3-vk-backend-3.1.5` | [`ffx_vk_portable.h`](include/ffx_vk_portable.h) | Native Vulkan FSR 3.1.6 (AMD FSR SDK v2.4.0) temporal upscaling compute pipeline | Generic Compute (any GPU) |
+| `ffx-vulkan::fsr3-vk-framegeneration-3.1.6` | [`ffx_vk_fsr3_3_1_5_bridge.h`](include/ffx_vk_fsr3_3_1_5_bridge.h) | Native Vulkan Optical Flow & Frame Interpolation compute pipeline (up to 6x MFG policy) | Generic Compute (any GPU) |
 | `ffx-vulkan::fsr4-v07-vulkan` | [`ffx_vk_fsr4_v07.h`](include/ffx_vk_fsr4_v07.h) | AMD FSR 4.1.2 & v07 INT8 compute pipeline (dynamic 29 passes on RDNA2/Navi2) | Tier 2+ (`VK_KHR_shader_integer_dot_product`) |
-| `ffx-vulkan::xess-recovered` | [`ffx_vk_xess_recovered.h`](include/ffx_vk_xess_recovered.h) | Intel XeSS 2.0.2 Quality 14-pass INT8/DP4a convolutional U-Net | Tier 2+ (DP4a) or Intel XMX |
-| `ffx-vulkan::xess-contract` | [`ffx_vk_xess_contract.h`](include/ffx_vk_xess_contract.h) | Intel XeSS contract, U-Net topology tool, and spatial fallback | Tier 2+ (DP4a) |
-| `ffx-vulkan::dlss-contract` | [`ffx_vk_dlss_contract.h`](include/ffx_vk_dlss_contract.h) | NVIDIA DLSS 4 / d4r Model K 4-stage Swin Transformer neural pipeline & multi-pass dispatcher | Cross-vendor (AMD, NVIDIA, Intel) |
-| `ffx-vulkan::framegeneration-presenter-policy` | [`ffx_vk_framegeneration_presenter.h`](include/ffx_vk_framegeneration_presenter.h) | VRR-aware pacing, relaxed FIFO presentation, generated-then-real ordering | All WSI swapchains |
-| `ffx-vulkan::effects` | *all headers* | Convenience umbrella interface linking all above libraries | All |
+| `ffx-vulkan::xess-recovered` | [`ffx_vk_xess_recovered.h`](include/ffx_vk_xess_recovered.h) | Intel XeSS 2.0.2 Quality 14-pass INT8/DP4a convolutional U-Net + XeSS 3.0.2 presets | Tier 2+ (DP4a) or Intel XMX |
+| `ffx-vulkan::xess-contract` | [`ffx_vk_xess_contract.h`](include/ffx_vk_xess_contract.h) | Intel XeSS 3.0.2 contract (`Native AA`, `Ultra Quality`, `Ultra Quality Plus`) & spatial fallback | Tier 2+ (DP4a) |
+| `ffx-vulkan::dlss-contract` | [`ffx_vk_dlss_contract.h`](include/ffx_vk_dlss_contract.h) | NVIDIA DLSS 4.5 / d4r Presets E, J, K, M, L 4-stage Swin Transformer + RR Preset F & UI Recomposition B | Cross-vendor (AMD, NVIDIA, Intel) |
+| `ffx-vulkan::sgsr2` | [`ffx_vk_sgsr2.h`](include/ffx_vk_sgsr2.h) | Qualcomm SGSR 2 two-pass temporal compute upscaler (YCoCg 11-11-10 + Fast Lanczos, BSD-3-Clause) | Generic Compute (card-agnostic) |
+| `ffx-vulkan::nis` | [`ffx_vk_nis.h`](include/ffx_vk_nis.h) | NVIDIA Image Scaling v1.0.3 single-pass 6-tap directional upscaler & adaptive sharpener (MIT) | Generic Compute (card-agnostic) |
+| `ffx-vulkan::framegeneration-presenter-policy` | [`ffx_vk_framegeneration_presenter.h`](include/ffx_vk_framegeneration_presenter.h) | VRR-aware pacing, relaxed FIFO presentation, 2x–6x frame scheduling | All WSI swapchains |
+| `ffx-vulkan::effects` | *all headers* | **Recommended**: Single convenience CMake target linking all upscalers, contracts & utilities | All |
 
 ---
 
@@ -53,10 +55,13 @@ The unified API classifies GPUs into four capability tiers:
 ## 3. Integrating with CMake
 
 ### Option A: Submodule / Vendored Directory
+Link `ffx-vulkan::effects` to pull in all upscalers (`unified-sr`, `sgsr2`, `nis`, `dlss-contract`, `xess-contract`, `fsr4-v07-vulkan`, `fsr3-vk-backend-3.1.5`, `fsr3-vk-framegeneration-3.1.6`), or link `ffx-vulkan::unified-sr` for the minimal unified SR umbrella:
 ```cmake
 add_subdirectory(extern/ffx-vulkan)
-target_link_libraries(MyGameEngine PRIVATE ffx-vulkan::unified-sr)
+target_link_libraries(MyGameEngine PRIVATE ffx-vulkan::effects)
 ```
+
+For host settings UI integration, include `<ffx_vk_all_scalers.h>` and `<ffx_vk_scaler_catalog.h>`. Use `ffxVkScalerAvailableMaskFromCaps(&srContext.capabilities)` to enable applicable menu entries and `ffxVkScalerOptionConfigurable(model, option, values, availableMask)` to show only the options relevant to the currently selected upscaler (such as `FFX_VK_SCALER_OPTION_DLSS_PRESET` for DLSS 4.5 or `FFX_VK_SCALER_OPTION_SHARPNESS` for NIS/FSR). All public headers include explicit C11 standard headers (`<stdbool.h>`, `<stdint.h>`) and internal Vulkan allocations route through `ffxVkSelectMemoryTypeIndex` (`ffx_vk_memory_utils.h`) so UMA, protected-memory, and `VK_AMD_device_coherent_memory` systems are handled safely.
 
 ### Option B: CMake FetchContent
 ```cmake
@@ -97,8 +102,8 @@ void InitUpscaling(VkPhysicalDevice physicalDevice, VkDevice device,
     createInfo.version = FFX_VK_UNIFIED_SR_VERSION;
     createInfo.physicalDevice = physicalDevice;
     createInfo.device = device;
-    createInfo.maxRenderExtent = displayExtent;
-    createInfo.displayExtent = displayExtent;
+    createInfo.maxInputExtent = displayExtent;
+    createInfo.maxOutputExtent = displayExtent;
     createInfo.quality = quality;
     createInfo.preferredUpscaler = FFX_VK_UPSCALER_AUTO; /* Auto-picks hardware optimal */
 
@@ -243,10 +248,10 @@ A complete, self-contained example demonstrating engine initialization, unified 
 All libraries are covered by automated unit and integration tests:
 
 ```bash
-# Build standalone tests
-cmake -S extern/ffx-vulkan -B build/ffx-vulkan -DFFX_VK_PORTABLE_BUILD_TESTS=ON
+# Build standalone tests in strict C11 mode
+cmake -S extern/ffx-vulkan -B build/ffx-vulkan -DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF -DFFX_VK_PORTABLE_BUILD_TESTS=ON
 cmake --build build/ffx-vulkan -j$(nproc)
 
-# Run test suite (43/43 passing)
+# Run test suite
 ctest --test-dir build/ffx-vulkan --output-on-failure
 ```

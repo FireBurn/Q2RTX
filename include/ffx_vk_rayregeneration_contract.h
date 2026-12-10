@@ -39,6 +39,16 @@ typedef enum FfxVkRayRegenerationAlphaSemantic {
     FFX_VK_RR_ALPHA_FIRST_LOBE_HIT_DISTANCE = 1
 } FfxVkRayRegenerationAlphaSemantic;
 
+typedef enum FfxVkRayRegenerationDispatchFlagBits {
+    FFX_VK_RR_DISPATCH_FLAG_NONE = 0,
+    /* FSR Ray Regeneration 1.2.1 standalone ambient / specular occlusion denoising */
+    FFX_VK_RR_DISPATCH_FLAG_STANDALONE_OCCLUSION = 1u << 0,
+    /* FSR Ray Regeneration 1.2.1 non-encoded albedo alias (FFX_DENOISER_DISPATCH_NON_ENCODED_ALBEDO) */
+    FFX_VK_RR_DISPATCH_FLAG_NON_ENCODED_ALBEDO = 1u << 1,
+    /* DLSS 310.9.1 Ray Reconstruction Transformer Mode (Preset F) */
+    FFX_VK_RR_DISPATCH_FLAG_DLSS_RR_PRESET_F = 1u << 2
+} FfxVkRayRegenerationDispatchFlagBits;
+
 typedef enum FfxVkRayRegenerationValidationIssueBits {
     FFX_VK_RR_VALIDATION_NONE = 0,
     FFX_VK_RR_VALIDATION_STRUCT_SIZE = 1ull << 0,
@@ -114,6 +124,7 @@ typedef struct FfxVkRayRegenerationInputs {
     FfxVkPortableFloat3 dominantLightDirection;
     FfxVkPortableFloat3 dominantLightEmission;
     float dominantLightAngularRadius;
+    uint32_t dispatchFlags;
 } FfxVkRayRegenerationInputs;
 
 /* Output bindings for one provider dispatch. Each active signal needs its

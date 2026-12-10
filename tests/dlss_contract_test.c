@@ -41,11 +41,20 @@ int main(void) {
     assert(ffxVkDlssGetOptimalRenderResolution(display, FFX_VK_DLSS_PRESET_DLAA, &optimal) == FFX_VK_PORTABLE_OK);
     assert(optimal.width == 2560 && optimal.height == 1440);
 
-    /* Test model and arch names */
+    /* Test model and arch names & DLSS 4.5 preset mapping */
     assert(strcmp(ffxVkDlssGetModelName(FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M), "DLSS 4.5 Transformer (Model M)") == 0);
+    assert(strcmp(ffxVkDlssGetModelName(FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_L), "DLSS 4.5 Ultra Performance (Model L)") == 0);
     assert(strcmp(ffxVkDlssGetModelName(FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING), "DLSS 5 Neural Rendering (DLSSNR)") == 0);
+    assert(strcmp(ffxVkDlssGetModelName(FFX_VK_DLSS_MODEL_4_SWIN_J), "DLSS 4 Legacy Transformer (Model J)") == 0);
+    assert(strcmp(ffxVkDlssGetModelName(FFX_VK_DLSS_MODEL_4_5_RR_TRANSFORMER_F), "DLSS 4.5 Ray Reconstruction Transformer (Preset F)") == 0);
     assert(strcmp(ffxVkDlssGetArchName(FFX_VK_DLSS_ARCH_RDNA3), "AMD RDNA3 (gfx110x WMMA FP16)") == 0);
     assert(strcmp(ffxVkDlssGetArchName(FFX_VK_DLSS_ARCH_RDNA4), "AMD RDNA4 (gfx120x Native FP8 WMMA)") == 0);
+
+    assert(ffxVkDlssRecommendedModelForPreset(FFX_VK_DLSS_PRESET_DLAA) == FFX_VK_DLSS_MODEL_4_SWIN_K);
+    assert(ffxVkDlssRecommendedModelForPreset(FFX_VK_DLSS_PRESET_QUALITY) == FFX_VK_DLSS_MODEL_4_SWIN_K);
+    assert(ffxVkDlssRecommendedModelForPreset(FFX_VK_DLSS_PRESET_BALANCED) == FFX_VK_DLSS_MODEL_4_SWIN_K);
+    assert(ffxVkDlssRecommendedModelForPreset(FFX_VK_DLSS_PRESET_PERFORMANCE) == FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M);
+    assert(ffxVkDlssRecommendedModelForPreset(FFX_VK_DLSS_PRESET_ULTRA_PERFORMANCE) == FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_L);
 
     /* 1. Test valid DLSS 4 / d4r on RDNA3 create info */
     FfxVkDlssCreateInfo create_info;
@@ -54,7 +63,7 @@ int main(void) {
     create_info.contractVersion = FFX_VK_DLSS_CONTRACT_VERSION;
     create_info.model = FFX_VK_DLSS_MODEL_4_SWIN_K;
     create_info.preset = FFX_VK_DLSS_PRESET_PERFORMANCE;
-    create_info.flags = FFX_VK_DLSS_FLAG_NATIVE_SWIN_ENCODERS | FFX_VK_DLSS_FLAG_VRAM_INTEROP;
+    create_info.flags = FFX_VK_DLSS_FLAG_NATIVE_SWIN_ENCODERS | FFX_VK_DLSS_FLAG_VRAM_INTEROP | FFX_VK_DLSS_FLAG_FG_UI_RECOMPOSITION_B;
     create_info.gpuArch = FFX_VK_DLSS_ARCH_RDNA3;
     create_info.maxRenderSize = render;
     create_info.displaySize = display;
@@ -242,6 +251,10 @@ int main(void) {
     assert(ffxVkDlssPipelineSetModel(&dummyPipeline, dlssnrModelBuf, dlssnrModelSize) == FFX_VK_PORTABLE_OK);
     assert(dummyPipeline.hasPretrainedWeights == true);
     assert(dummyPipeline.weightsSizeBytes == dlssnrModelSize);
+    assert(ffxVkDlssPipelineSetActiveModel(&dummyPipeline, FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M) == FFX_VK_PORTABLE_OK);
+    assert(dummyPipeline.activeModel == FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M);
+    assert(ffxVkDlssPipelineSetActiveModel(NULL, FFX_VK_DLSS_MODEL_4_SWIN_K) == FFX_VK_PORTABLE_ERROR_INVALID_ARGUMENT);
+    assert(ffxVkDlssPipelineSetActiveModel(&dummyPipeline, (FfxVkDlssModel)99) == FFX_VK_PORTABLE_ERROR_INVALID_ARGUMENT);
 
     /* Truncated DLSSNR1 container is rejected */
     create_info.modelContainerSizeBytes = 512;
