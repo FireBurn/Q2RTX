@@ -788,8 +788,6 @@ static bool Parse_File(const char *path, int depth)
                     Parse_Pairs(menu);
                 } else if (!strcmp(cmd, "scaler_settings")) {
                     UI_AddScalerSettings(menu);
-                } else if (!strcmp(cmd, "dlss_nr_settings")) {
-                    UI_AddNeuralRenderSettings(menu);
                 } else if (!strcmp(cmd, "range")) {
                     Parse_Range(menu);
                 } else if (!strcmp(cmd, "action")) {

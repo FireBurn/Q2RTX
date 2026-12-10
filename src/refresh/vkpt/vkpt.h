@@ -891,6 +891,7 @@ VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp);
 void vkpt_upscaler_retire(uint32_t frame_slot);
 /* Analytical FSR3 Frame Generation is recorded after tone mapping.  The
  * presenter owns acquire/submit/present; this function only records OF/FI. */
+bool vkpt_upscaler_frame_generation_is_requested(void);
 bool vkpt_upscaler_frame_generation_is_ready(void);
 bool vkpt_upscaler_frame_generation_prepare_present(void);
 /* A reset dispatch seeds FI/OF history but must not inherit outstanding WSI

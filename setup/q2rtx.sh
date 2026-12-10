@@ -37,7 +37,7 @@ MENU_REVISION=""
 if [[ -n "${MENU_SOURCE}" && -f "${MENU_SOURCE}" ]]; then
 	MENU_REVISION="$(grep -m1 -o 'Q2RTX menu revision: [^[:space:]]*' "${MENU_SOURCE}" || true)"
 fi
-: "${MENU_REVISION:=Q2RTX menu revision: 2026-12-universal-scalers-v2}"
+: "${MENU_REVISION:=Q2RTX menu revision: 2026-12-universal-scalers-v3}"
 if [[ "${Q2RTX_SKIP_MENU_UPDATE:-0}" != "1" && -n "${MENU_SOURCE}" && -f "${MENU_SOURCE}" ]]; then
 	if [[ ! -f "${MENU_DEST}" ]] || ! grep -Fq "${MENU_REVISION}" "${MENU_DEST}"; then
 		if [[ -f "${MENU_DEST}" && ! -f "${MENU_DEST}.pre-fsr-menu-update" ]]; then

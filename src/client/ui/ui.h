@@ -165,7 +165,6 @@ typedef struct menuCommon_s {
 } menuCommon_t;
 
 void UI_AddScalerSettings(menuFrameWork_t *menu);
-void UI_AddNeuralRenderSettings(menuFrameWork_t *menu);
 
 typedef struct menuField_s {
     menuCommon_t generic;
