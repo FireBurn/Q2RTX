@@ -48,7 +48,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "shader/global_textures.h"
 #include "shader/vertex_buffer.h"
 #include "temporal_contract.h"
-#include "ffx_vk_framegeneration_presenter.h"
+#ifdef VKPT_UNIVERSAL_SCALERS
+#include "usvk.h"
+#endif
 
 #define LENGTH(a) ((sizeof (a)) / (sizeof(*(a))))
 
@@ -216,7 +218,10 @@ typedef struct QVK_s {
 	/* Keep the reusable acquire outcome intact until EndFrame builds the final
 	 * generated/real submission plan after FI has reported whether its output
 	 * is valid for presentation. */
-	FfxVkFrameGenerationAcquiredPair framegen_acquired_pair;
+#ifdef VKPT_UNIVERSAL_SCALERS
+	UsVkFrameGenAcquiredPair    framegen_acquired_pair;
+	UsVkGpuCapabilities         usvk_caps;
+#endif
 	bool                         framegen_present_active;
 	bool                         framegen_generated_frame_ready;
 	
@@ -844,16 +849,14 @@ typedef struct VkptDrsDiagnostics {
 void vkpt_drs_get_diagnostics(VkptDrsDiagnostics *diagnostics);
 extern cvar_t *cvar_drs_enable;
 
-extern cvar_t *cvar_flt_fsr_enable;
 extern cvar_t *cvar_flt_upscaler;
-extern cvar_t *cvar_flt_fsr_quality;
-extern cvar_t *cvar_flt_fsr3_sharpening;
-extern cvar_t *cvar_flt_fsr4_sharpening;
-extern cvar_t *cvar_flt_fsr4_auto_exposure;
-extern cvar_t *cvar_flt_fsr4_dynamic_resolution;
+extern cvar_t *cvar_flt_upscaler_quality;
+extern cvar_t *cvar_flt_upscaler_sharpness;
+extern cvar_t *cvar_flt_upscaler_reactive_mask;
+extern cvar_t *cvar_flt_upscaler_active;
+extern cvar_t *cvar_flt_upscaler_reason;
 extern cvar_t *cvar_flt_frame_generation;
 extern cvar_t *cvar_flt_frame_generation_multiplier;
-extern cvar_t *cvar_flt_frame_generation_backend;
 extern cvar_t *cvar_flt_frame_generation_min_rendered_fps;
 extern cvar_t *cvar_flt_frame_generation_active;
 extern cvar_t *cvar_flt_frame_generation_reason;
@@ -863,14 +866,6 @@ extern cvar_t *cvar_flt_frame_generation_generated_fps;
  * 2 its TAA display-linear source, without altering presenter history. */
 extern cvar_t *cvar_flt_frame_generation_debug_capture;
 extern cvar_t *cvar_flt_temporal_debug_view;
-extern cvar_t *cvar_flt_upscaler_active;
-extern cvar_t *cvar_flt_upscaler_reason;
-/* Read-only official-provider boundary. These deliberately remain distinct
- * from the runnable source-v07 and analytical Vulkan paths. */
-extern cvar_t *cvar_flt_fsr4_official_provider_reason;
-extern cvar_t *cvar_flt_ray_regeneration_provider_reason;
-extern cvar_t *cvar_flt_ml_frame_generation_provider_reason;
-extern cvar_t *cvar_flt_radiance_caching_provider_reason;
 void vkpt_upscaler_request_reset(void);
 VkResult vkpt_upscaler_initialize(void);
 VkResult vkpt_upscaler_destroy(void);
@@ -904,13 +899,9 @@ bool vkpt_upscaler_frame_generation_reset_pending(void);
 void vkpt_upscaler_frame_generation_publish_status(bool active, const char *reason);
 VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
 	bool *out_generated_frame_safe);
-/* Called after Q2RTX's per-slot submission fence signals, so the SDK 2.3
+/* Called after Q2RTX's per-slot submission fence signals, so the SDK 2.4
  * frame generator may safely free its retained imported-image views. */
 void vkpt_upscaler_frame_generation_retire(uint32_t frame_slot);
-
-/* FSR4 v07 Vulkan provider public API.  The renderer supplies its FfxInterface
- * explicitly while creating a context; the provider then owns a copied view. */
-#include "ffx_vk_fsr4_v07.h"
 
 VkResult vkpt_bloom_initialize(void);
 VkResult vkpt_bloom_destroy(void);

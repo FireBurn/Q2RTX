@@ -19,10 +19,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "vkpt.h"
 #include "system/system.h"
 
-#ifdef VKPT_FSR3
-#include "ffx_vk_dlss_nr.h"
-#include "ffx_vk_scaler_catalog.h"
-#include "ffx_vk_unified_sr.h"
+#ifdef VKPT_UNIVERSAL_SCALERS
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,8 +36,8 @@ static cvar_t *cvar_flt_dlss_nr_tiers_available = NULL;
 static cvar_t *cvar_flt_dlss_nr_unavailable_summary = NULL;
 static cvar_t *cvar_flt_dlss_nr_reason = NULL;
 
-static FfxVkDlssNrContext *dlss_nr_ctx = NULL;
-static FfxVkDlssNrCapabilities dlss_nr_caps;
+static UsVkNrContext *dlss_nr_ctx = NULL;
+static UsVkNrCapabilities dlss_nr_caps;
 static bool dlss_nr_caps_probed = false;
 static bool dlss_nr_caps_logged = false;
 static bool dlss_nr_init_failed = false;
@@ -80,7 +77,9 @@ static bool has_nr_model_pack(const char *dir)
 
 static bool locate_model_dir(char *out_dir, size_t out_size)
 {
-    const char *env_dir = getenv("FFX_VK_DLSS_NR_MODEL_DIR");
+    const char *env_dir = getenv("USVK_DLSS_NR_MODEL_DIR");
+    if (!has_nr_model_pack(env_dir))
+        env_dir = getenv("FFX_VK_DLSS_NR_MODEL_DIR");
     if (has_nr_model_pack(env_dir)) {
         Q_strlcpy(out_dir, env_dir, out_size);
         return true;
@@ -113,34 +112,63 @@ static bool locate_model_dir(char *out_dir, size_t out_size)
     return false;
 }
 
-static void dlss_nr_build_eval_inputs(FfxVkGpuCapabilities *out_caps,
-                                        FfxVkInstalledAssets *out_assets)
+static void dlss_nr_build_eval_inputs(UsVkGpuCapabilities *out_caps,
+                                        UsVkInstalledAssets *out_assets)
 {
-    memset(out_caps, 0, sizeof(*out_caps));
+    *out_caps = qvk.usvk_caps;
     memset(out_assets, 0, sizeof(*out_assets));
-    if (qvk.physical_device)
-        (void)ffxVkUnifiedSrQueryGpuCapabilities(qvk.physical_device, out_caps);
 
-    out_caps->supportsFp16 = dlss_nr_caps_probed ? qvk.supports_fp16 : false;
-    out_caps->supportsInt8 = dlss_nr_caps_probed ? qvk.supports_int8 : false;
-    out_caps->supportsWmma &= qvk.supports_cooperative_matrix;
-    out_caps->supportsCoopMat2Conversions &= qvk.supports_coopmat2_conversions;
-    out_caps->supportsShaderFloat8 &= qvk.supports_shader_float8;
-    out_caps->supportsShaderFloat8CoopMat = dlss_nr_caps_probed && dlss_nr_caps.supportsCoopMatFp8;
-    if (!dlss_nr_caps_probed || !dlss_nr_caps.supportsCoopMatFp16) {
-        out_caps->supportsWmma = false;
-        out_caps->supportsTensorCores = false;
-    }
-    if (!dlss_nr_caps_probed || !dlss_nr_caps.supportsGenericWave32) {
-        out_caps->supportsFp16 = false;
-        out_caps->supportsInt8 = false;
-    }
+    out_caps->supportsDlssNrWave32 &= dlss_nr_caps_probed && dlss_nr_caps.supportsWave32SwMma;
+    out_caps->supportsDlssNrCoopMatFp16 &= dlss_nr_caps_probed && dlss_nr_caps.supportsCoopMatFp16;
+    out_caps->supportsDlssNrCoopMatFp8 &= dlss_nr_caps_probed && dlss_nr_caps.supportsCoopMatFp8;
 
     char model_dir[MAX_OSPATH];
     if (locate_model_dir(model_dir, sizeof(model_dir))) {
-        out_assets->hasDlssNrSilverAardwold = file_exists_in_dir(model_dir, "CC_SILVER_AARDWOLD.bin");
-        out_assets->hasDlssNrSmallFp8 = file_exists_in_dir(model_dir, "CC_SMALL_FP8.bin");
+        out_assets->hasNrFullModel = file_exists_in_dir(model_dir, "CC_SILVER_AARDWOLD.bin");
+        out_assets->hasNrCompactFp8Model = file_exists_in_dir(model_dir, "CC_SMALL_FP8.bin");
     }
+}
+
+static uint32_t build_choice_mask_and_summary(
+    const UsVkChoiceAvailability *avail,
+    size_t count,
+    const char *(*name_fn)(int idx),
+    char *out_summary,
+    size_t summary_size)
+{
+    uint32_t mask = 0u;
+    size_t pos = 0;
+
+    if (out_summary && summary_size)
+        out_summary[0] = '\0';
+
+    for (size_t i = 0; i < count && i < 32; ++i) {
+        if (avail[i].available) {
+            mask |= (1u << (unsigned)i);
+        } else if (avail[i].reason[0] && out_summary && summary_size > pos + 4) {
+            const char *label = name_fn ? name_fn((int)i) : NULL;
+            int n = Q_snprintf(out_summary + pos, summary_size - pos,
+                               "%s%s%s%s",
+                               pos ? "; " : "",
+                               label ? label : "",
+                               label ? ": " : "",
+                               avail[i].reason);
+            if (n > 0)
+                pos += min((size_t)n, summary_size - pos - 1);
+        }
+    }
+    return mask;
+}
+
+static const char *nr_mode_label(int idx)
+{
+    const UsVkNrDescriptor *d = usvkNrGetDescriptor((UsVkNrModeId)idx);
+    return d ? d->label : NULL;
+}
+
+static const char *nr_tier_label(int idx)
+{
+    return usvkNrGetTierName((UsVkNrTier)idx);
 }
 
 static void dlss_nr_publish_status(const char *reason)
@@ -158,23 +186,30 @@ static void dlss_nr_publish_status(const char *reason)
         cvar_flt_dlss_nr_reason = Cvar_Get("flt_dlss_nr_reason", "", CVAR_ROM);
     }
 
-    FfxVkGpuCapabilities eval_caps;
-    FfxVkInstalledAssets eval_assets;
-    FfxVkChoiceAvailability mode_avail, tier_avail;
+    UsVkGpuCapabilities eval_caps;
+    UsVkInstalledAssets eval_assets;
+    UsVkChoiceAvailability mode_avail[USVK_NR_MODE_COUNT];
+    UsVkChoiceAvailability tier_avail[USVK_NR_TIER_COUNT];
     dlss_nr_build_eval_inputs(&eval_caps, &eval_assets);
-    ffxVkUnifiedSrEvaluateDlssNrTiers(&eval_caps, &eval_assets, &mode_avail, &tier_avail);
+    usvkEvaluateDlssNrOptions(&eval_caps, &eval_assets, mode_avail, tier_avail);
 
-    Cvar_SetInteger(cvar_flt_dlss_nr_available, (int)mode_avail.enabledChoiceMask, FROM_CODE);
-    Cvar_SetInteger(cvar_flt_dlss_nr_tiers_available, (int)tier_avail.enabledChoiceMask, FROM_CODE);
+    char mode_summary[256] = "";
+    char tier_summary[256] = "";
+    const uint32_t mode_mask = build_choice_mask_and_summary(
+        mode_avail, USVK_NR_MODE_COUNT, nr_mode_label, mode_summary, sizeof(mode_summary));
+    const uint32_t tier_mask = build_choice_mask_and_summary(
+        tier_avail, USVK_NR_TIER_COUNT, nr_tier_label, tier_summary, sizeof(tier_summary));
+
+    Cvar_SetInteger(cvar_flt_dlss_nr_available, (int)mode_mask, FROM_CODE);
+    Cvar_SetInteger(cvar_flt_dlss_nr_tiers_available, (int)tier_mask, FROM_CODE);
 
     char combined[512] = "";
-    if (mode_avail.missingSummary[0] && tier_avail.missingSummary[0]) {
-        Q_snprintf(combined, sizeof(combined), "%s; %s",
-                   mode_avail.missingSummary, tier_avail.missingSummary);
-    } else if (mode_avail.missingSummary[0]) {
-        Q_strlcpy(combined, mode_avail.missingSummary, sizeof(combined));
-    } else if (tier_avail.missingSummary[0]) {
-        Q_strlcpy(combined, tier_avail.missingSummary, sizeof(combined));
+    if (mode_summary[0] && tier_summary[0]) {
+        Q_snprintf(combined, sizeof(combined), "%s; %s", mode_summary, tier_summary);
+    } else if (mode_summary[0]) {
+        Q_strlcpy(combined, mode_summary, sizeof(combined));
+    } else if (tier_summary[0]) {
+        Q_strlcpy(combined, tier_summary, sizeof(combined));
     }
     Cvar_SetByVar(cvar_flt_dlss_nr_unavailable_summary, combined, FROM_CODE);
 
@@ -210,7 +245,7 @@ static void dlss_nr_destroy_context(void)
         if (qvk.device != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(qvk.device);
         }
-        ffxVkDlssNrDestroy(dlss_nr_ctx);
+        usvkNrDestroy(dlss_nr_ctx);
         dlss_nr_ctx = NULL;
     }
     dlss_nr_ctx_width = 0;
@@ -255,18 +290,18 @@ VkResult vkpt_dlss_nr_initialize(void)
         cvar_flt_dlss_nr_reason = Cvar_Get("flt_dlss_nr_reason", "off", CVAR_ROM);
     }
     {
-        const char *canon_mode = ffxVkNeuralRenderModeToKey(
-            (int)ffxVkNeuralRenderKeyToMode(cvar_flt_dlss_nr->string));
+        const char *canon_mode = usvkNrGetKey(
+            usvkNrGetModeByKey(cvar_flt_dlss_nr->string));
         if (Q_stricmp(cvar_flt_dlss_nr->string, canon_mode) != 0)
             Cvar_SetByVar(cvar_flt_dlss_nr, canon_mode, FROM_CODE);
-        const char *canon_style = ffxVkNeuralRenderOptionValueToKey(
-            FFX_VK_NR_OPTION_STYLE,
-            ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, cvar_flt_dlss_nr_style->string));
+        const char *canon_style = usvkNrOptionValueToKey(
+            USVK_NR_OPTION_STYLE,
+            usvkNrOptionKeyToValue(USVK_NR_OPTION_STYLE, cvar_flt_dlss_nr_style->string));
         if (canon_style && Q_stricmp(cvar_flt_dlss_nr_style->string, canon_style) != 0)
             Cvar_SetByVar(cvar_flt_dlss_nr_style, canon_style, FROM_CODE);
-        const char *canon_tier = ffxVkNeuralRenderOptionValueToKey(
-            FFX_VK_NR_OPTION_TIER,
-            ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_TIER, cvar_flt_dlss_nr_tier->string));
+        const char *canon_tier = usvkNrOptionValueToKey(
+            USVK_NR_OPTION_TIER,
+            usvkNrOptionKeyToValue(USVK_NR_OPTION_TIER, cvar_flt_dlss_nr_tier->string));
         if (canon_tier && Q_stricmp(cvar_flt_dlss_nr_tier->string, canon_tier) != 0)
             Cvar_SetByVar(cvar_flt_dlss_nr_tier, canon_tier, FROM_CODE);
     }
@@ -274,30 +309,30 @@ VkResult vkpt_dlss_nr_initialize(void)
     if (!dlss_nr_caps_probed && qvk.instance != VK_NULL_HANDLE &&
         qvk.physical_device != VK_NULL_HANDLE) {
         memset(&dlss_nr_caps, 0, sizeof(dlss_nr_caps));
-        ffxVkDlssNrQueryCapabilities(qvk.instance, qvk.physical_device, &dlss_nr_caps);
+        usvkNrQueryCapabilities(qvk.instance, qvk.physical_device, &dlss_nr_caps);
         dlss_nr_caps.supportsCoopMatFp8 &=
-            qvk.supports_cooperative_matrix && qvk.supports_shader_float8_coopmat &&
-            qvk.supports_coopmat2_conversions && qvk.supports_fp16 && qvk.supports_int8;
+            qvk.usvk_caps.supportsDlssNrCoopMatFp8;
         dlss_nr_caps.supportsCoopMatFp16 &=
-            qvk.supports_cooperative_matrix && qvk.supports_fp16 && qvk.supports_int8;
-        dlss_nr_caps.supportsGenericWave32 &= qvk.supports_fp16 && qvk.supports_int8;
+            qvk.usvk_caps.supportsDlssNrCoopMatFp16;
+        dlss_nr_caps.supportsWave32SwMma &=
+            qvk.usvk_caps.supportsDlssNrWave32;
         if (dlss_nr_caps.supportsCoopMatFp8)
-            dlss_nr_caps.bestTier = FFX_VK_DLSS_NR_TIER_COOPMAT_FP8;
+            dlss_nr_caps.recommendedTier = USVK_NR_TIER_COOPMAT_FP8;
         else if (dlss_nr_caps.supportsCoopMatFp16)
-            dlss_nr_caps.bestTier = FFX_VK_DLSS_NR_TIER_COOPMAT_FP16;
-        else if (dlss_nr_caps.supportsGenericWave32)
-            dlss_nr_caps.bestTier = FFX_VK_DLSS_NR_TIER_GENERIC_WAVE32;
+            dlss_nr_caps.recommendedTier = USVK_NR_TIER_COOPMAT_FP16;
+        else if (dlss_nr_caps.supportsWave32SwMma)
+            dlss_nr_caps.recommendedTier = USVK_NR_TIER_WAVE32_SW;
         else
-            dlss_nr_caps.bestTier = FFX_VK_DLSS_NR_TIER_UNAVAILABLE;
+            dlss_nr_caps.recommendedTier = USVK_NR_TIER_AUTO;
         dlss_nr_caps_probed = true;
         if (!dlss_nr_caps_logged) {
             dlss_nr_caps_logged = true;
-            if (dlss_nr_caps.bestTier != FFX_VK_DLSS_NR_TIER_UNAVAILABLE) {
+            if (dlss_nr_caps.supportsWave32SwMma) {
                 Com_Printf("DLSS 5 NR capability: %s (fp8=%s, fp16=%s, wave32=%s)\n",
-                           ffxVkDlssNrTierName(dlss_nr_caps.bestTier),
+                           usvkNrGetTierName(dlss_nr_caps.recommendedTier),
                            dlss_nr_caps.supportsCoopMatFp8 ? "yes" : "no",
                            dlss_nr_caps.supportsCoopMatFp16 ? "yes" : "no",
-                           dlss_nr_caps.supportsGenericWave32 ? "yes" : "no");
+                           dlss_nr_caps.supportsWave32SwMma ? "yes" : "no");
             } else {
                 Com_Printf("DLSS 5 NR capability: unavailable (%s)\n",
                            dlss_nr_caps.reason[0] ? dlss_nr_caps.reason : "unsupported device");
@@ -306,12 +341,12 @@ VkResult vkpt_dlss_nr_initialize(void)
     }
 
     char model_dir[MAX_OSPATH];
-    if (!dlss_nr_caps_probed || dlss_nr_caps.bestTier == FFX_VK_DLSS_NR_TIER_UNAVAILABLE) {
+    if (!dlss_nr_caps_probed || !dlss_nr_caps.supportsWave32SwMma) {
         dlss_nr_publish_status(dlss_nr_caps.reason[0] ? dlss_nr_caps.reason : "unavailable: unsupported GPU");
     } else if (!locate_model_dir(model_dir, sizeof(model_dir))) {
         dlss_nr_publish_status("unavailable: missing baseq2/dlss_models/*.bin");
     } else {
-        dlss_nr_publish_status(va("off (ready: %s)", ffxVkDlssNrTierName(dlss_nr_caps.bestTier)));
+        dlss_nr_publish_status(va("off (ready: %s)", usvkNrGetTierName(dlss_nr_caps.recommendedTier)));
     }
 
     dlss_nr_init_failed = false;
@@ -327,16 +362,16 @@ VkResult vkpt_dlss_nr_destroy(void)
 
 void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
 {
-    const FfxVkNeuralRenderModeId want_mode_id = cvar_flt_dlss_nr
-        ? ffxVkNeuralRenderKeyToMode(cvar_flt_dlss_nr->string)
-        : FFX_VK_NR_OFF;
-    if (want_mode_id == FFX_VK_NR_OFF) {
+    const UsVkNrModeId want_mode_id = cvar_flt_dlss_nr
+        ? usvkNrGetModeByKey(cvar_flt_dlss_nr->string)
+        : USVK_NR_OFF;
+    if (want_mode_id == USVK_NR_OFF) {
         if (dlss_nr_ctx) {
             dlss_nr_destroy_context();
             char model_dir[MAX_OSPATH];
-            if (dlss_nr_caps_probed && dlss_nr_caps.bestTier != FFX_VK_DLSS_NR_TIER_UNAVAILABLE &&
+            if (dlss_nr_caps_probed && dlss_nr_caps.supportsWave32SwMma &&
                 locate_model_dir(model_dir, sizeof(model_dir))) {
-                dlss_nr_publish_status(va("off (ready: %s)", ffxVkDlssNrTierName(dlss_nr_caps.bestTier)));
+                dlss_nr_publish_status(va("off (ready: %s)", usvkNrGetTierName(dlss_nr_caps.recommendedTier)));
             } else {
                 dlss_nr_publish_status("off");
             }
@@ -351,8 +386,7 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         return;
     }
 
-    if (!dlss_nr_caps_probed ||
-        dlss_nr_caps.bestTier == FFX_VK_DLSS_NR_TIER_UNAVAILABLE) {
+    if (!dlss_nr_caps_probed || !dlss_nr_caps.supportsWave32SwMma) {
         return;
     }
 
@@ -364,7 +398,7 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
 
     float want_scale = cvar_flt_dlss_nr_scale ? cvar_flt_dlss_nr_scale->value : 0.0f;
     if (!isfinite(want_scale) || want_scale <= 0.0f) {
-        want_scale = 0.0f; /* Auto: 0.5 on Generic Wave32, 1.0 on CoopMat */
+        want_scale = 0.0f; /* Auto: 0.5 on Wave32 SW, 1.0 on CoopMat */
     } else if (want_scale < 0.25f) {
         want_scale = 0.25f;
     } else if (want_scale > 1.0f) {
@@ -378,14 +412,14 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
 
     const int want_mode = (int)want_mode_id;
     int want_tier = cvar_flt_dlss_nr_tier
-        ? ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_TIER, cvar_flt_dlss_nr_tier->string)
-        : (int)FFX_VK_DLSS_NR_TIER_AUTO;
-    if (want_tier == FFX_VK_DLSS_NR_TIER_COOPMAT_FP8 && !dlss_nr_caps.supportsCoopMatFp8)
-        want_tier = FFX_VK_DLSS_NR_TIER_AUTO;
-    else if (want_tier == FFX_VK_DLSS_NR_TIER_COOPMAT_FP16 && !dlss_nr_caps.supportsCoopMatFp16)
-        want_tier = FFX_VK_DLSS_NR_TIER_AUTO;
-    else if (want_tier == FFX_VK_DLSS_NR_TIER_GENERIC_WAVE32 && !dlss_nr_caps.supportsGenericWave32)
-        want_tier = FFX_VK_DLSS_NR_TIER_AUTO;
+        ? usvkNrOptionKeyToValue(USVK_NR_OPTION_TIER, cvar_flt_dlss_nr_tier->string)
+        : (int)USVK_NR_TIER_AUTO;
+    if (want_tier == USVK_NR_TIER_COOPMAT_FP8 && !dlss_nr_caps.supportsCoopMatFp8)
+        want_tier = USVK_NR_TIER_AUTO;
+    else if (want_tier == USVK_NR_TIER_COOPMAT_FP16 && !dlss_nr_caps.supportsCoopMatFp16)
+        want_tier = USVK_NR_TIER_AUTO;
+    else if (want_tier == USVK_NR_TIER_WAVE32_SW && !dlss_nr_caps.supportsWave32SwMma)
+        want_tier = USVK_NR_TIER_AUTO;
 
     if (dlss_nr_init_failed &&
         dlss_nr_failed_mode == want_mode &&
@@ -419,7 +453,7 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         char shader_dir[MAX_OSPATH];
         const bool have_override_shaders = locate_shader_dir(shader_dir, sizeof(shader_dir));
 
-        FfxVkDlssNrCreateInfo ci;
+        UsVkNrCreateInfo ci;
         memset(&ci, 0, sizeof(ci));
         ci.instance = qvk.instance;
         ci.physicalDevice = qvk.physical_device;
@@ -431,24 +465,23 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         ci.modelScale = want_scale;
         ci.modelDir = model_dir;
         ci.shaderDir = have_override_shaders ? shader_dir : NULL;
-        ci.model = (want_mode == FFX_VK_NR_SMALL_FP8)
-            ? FFX_VK_DLSS_NR_MODEL_SMALL_FP8 : FFX_VK_DLSS_NR_MODEL_AUTO;
-        ci.preferredTier = (FfxVkDlssNrTier)want_tier;
+        ci.model = (UsVkNrModeId)want_mode;
+        ci.preferredTier = (UsVkNrTier)want_tier;
         ci.enableTemporal = want_temporal;
-        ci.enableBufferDeviceAddress = true;
+        ci.enableBufferDeviceAddress = qvk.usvk_caps.supportsBufferDeviceAddress;
 
         char err[256] = {0};
-        VkResult cr = ffxVkDlssNrCreate(&ci, &dlss_nr_ctx, err, sizeof(err));
-        if (cr != VK_SUCCESS || !dlss_nr_ctx) {
+        UsVkResult cr = usvkNrCreate(&ci, &dlss_nr_ctx, err, sizeof(err));
+        if (cr != USVK_OK || !dlss_nr_ctx) {
             Com_WPrintf("DLSS 5 NR: context creation failed (%s): %s\n",
-                        qvk_result_to_string(cr), err[0] ? err : "unknown error");
+                        usvkResultToString(cr), err[0] ? err : "unknown error");
             dlss_nr_ctx = NULL;
             dlss_nr_init_failed = true;
             dlss_nr_failed_mode = want_mode;
             dlss_nr_failed_tier = want_tier;
             dlss_nr_failed_scale = want_scale;
             dlss_nr_failed_temporal = want_temporal;
-            dlss_nr_publish_status(va("failed: %s", err[0] ? err : qvk_result_to_string(cr)));
+            dlss_nr_publish_status(va("failed: %s", err[0] ? err : usvkResultToString(cr)));
             return;
         }
 
@@ -462,8 +495,8 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         dlss_nr_reset_next = true;
 
         uint32_t mw = 0, mh = 0;
-        ffxVkDlssNrGetModelExtent(dlss_nr_ctx, &mw, &mh);
-        const char *tier_name = ffxVkDlssNrTierName(ffxVkDlssNrGetActiveTier(dlss_nr_ctx));
+        usvkNrGetModelExtent(dlss_nr_ctx, &mw, &mh);
+        const char *tier_name = usvkNrGetTierName(usvkNrGetActiveTier(dlss_nr_ctx));
         Com_Printf("DLSS 5 NR active: tier=%s display=%ux%u model=%ux%u temporal=%s\n",
                    tier_name, display_w, display_h, mw, mh,
                    want_temporal ? "on" : "off");
@@ -481,11 +514,11 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
     }
 
     int style_val = cvar_flt_dlss_nr_style
-        ? ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, cvar_flt_dlss_nr_style->string)
-        : (int)FFX_VK_DLSS_NR_STYLE_DEFAULT;
-    if (style_val < (int)FFX_VK_DLSS_NR_STYLE_DEFAULT ||
-        style_val > (int)FFX_VK_DLSS_NR_STYLE_CINEMATIC) {
-        style_val = (int)FFX_VK_DLSS_NR_STYLE_DEFAULT;
+        ? usvkNrOptionKeyToValue(USVK_NR_OPTION_STYLE, cvar_flt_dlss_nr_style->string)
+        : (int)USVK_NR_STYLE_DEFAULT;
+    if (style_val < (int)USVK_NR_STYLE_DEFAULT ||
+        style_val > (int)USVK_NR_STYLE_CINEMATIC) {
+        style_val = (int)USVK_NR_STYLE_DEFAULT;
     }
 
     const bool reset_history = dlss_nr_reset_next ||
@@ -500,21 +533,19 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
         .newLayout = VK_IMAGE_LAYOUT_GENERAL);
 
-    FfxVkDlssNrDispatchDesc desc;
+    UsVkNrDispatchDesc desc;
     memset(&desc, 0, sizeof(desc));
     desc.commandBuffer = cmd_buf;
     desc.colorInput = qvk.images[VKPT_IMG_TAA_OUTPUT];
     desc.colorInputView = qvk.images_views[VKPT_IMG_TAA_OUTPUT];
     desc.colorOutput = qvk.images[VKPT_IMG_TAA_OUTPUT];
     desc.colorOutputView = qvk.images_views[VKPT_IMG_TAA_OUTPUT];
-    desc.colorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     desc.inputLayout = VK_IMAGE_LAYOUT_GENERAL;
     desc.outputLayout = VK_IMAGE_LAYOUT_GENERAL;
     desc.inputIsLinear = true;
 
     if (want_temporal) {
         desc.motionImage = qvk.images[VKPT_IMG_FLAT_MOTION];
-        desc.motionView = qvk.images_views[VKPT_IMG_FLAT_MOTION];
         desc.motionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
         desc.motionLayout = VK_IMAGE_LAYOUT_GENERAL;
         desc.motionWidth = qvk.extent_render.width;
@@ -525,12 +556,12 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
     }
 
     desc.intensity = intensity;
-    desc.style = (FfxVkDlssNrStyle)style_val;
+    desc.style = (UsVkNrStyle)style_val;
     desc.reset = reset_history;
 
-    VkResult dr = ffxVkDlssNrDispatch(dlss_nr_ctx, &desc);
-    if (dr != VK_SUCCESS) {
-        Com_WPrintf("DLSS 5 NR: dispatch failed (%s)\n", qvk_result_to_string(dr));
+    UsVkResult dr = usvkNrDispatch(dlss_nr_ctx, &desc);
+    if (dr != USVK_OK) {
+        Com_WPrintf("DLSS 5 NR: dispatch failed (%s)\n", usvkResultToString(dr));
         dlss_nr_reset_next = true;
     } else {
         dlss_nr_reset_next = false;
@@ -563,4 +594,4 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
     (void)cmd_buf;
 }
 
-#endif /* VKPT_FSR3 */
+#endif /* VKPT_UNIVERSAL_SCALERS */

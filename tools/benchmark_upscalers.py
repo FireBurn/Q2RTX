@@ -21,13 +21,14 @@ import sys
 import time
 
 UPSCALER_MODES = [
-    (0, "Q2RTX Native", "Bilinear fallback"),
-    (1, "AMD FSR 3.1.4", "Analytical temporal filter"),
-    (2, "AMD FSR 4.1.2 (Navi2)", "INT8 / DP4a 29-pass native neural model"),
-    (3, "AMD FSR 3.1.5", "Public SDK 2.3 Vulkan experiment"),
-    (4, "Intel XeSS 2.0.2", "DP4a / U-Net 14-pass convolutional reconstruction"),
-    (5, "NVIDIA DLSS 4 / d4r", "Swin Transformer 8x8 windowed attention (Model K)"),
-    (6, "Unified SR (Auto)", "Hardware optimal automatic routing"),
+    ("off", "Q2RTX Native", "Bilinear / TAAU fallback"),
+    ("fsr3", "AMD FSR 3.1.6", "Temporal analytical upscaler (SDK 2.4.0)"),
+    ("fsr4", "AMD FSR 4.1.2", "INT8 / FP8 native neural temporal model"),
+    ("xess", "Intel XeSS 2.0.2", "DP4a U-Net / spatial reconstruction"),
+    ("dlss", "NVIDIA DLSS 4.5", "Cross-vendor Swin+DFN / emulated pipeline"),
+    ("sgsr2", "Qualcomm SGSR 2", "Lightweight 2-pass temporal compute"),
+    ("nis", "NVIDIA NIS v1.0.3", "Single-pass spatial sharpener"),
+    ("auto", "Automatic", "Hardware optimal automatic routing"),
 ]
 
 RESOLUTIONS = [
@@ -54,7 +55,7 @@ def prepare_env():
                 break
     return env
 
-def run_single_benchmark(bin_path, mode_id, resolution_geom, demo_name="demo1", timeout=45, quality=1, variant="auto"):
+def run_single_benchmark(bin_path, mode_id, resolution_geom, demo_name="demo1", timeout=45, quality="quality", variant="auto"):
     env = prepare_env()
     cmd = [
         bin_path,
@@ -63,7 +64,7 @@ def run_single_benchmark(bin_path, mode_id, resolution_geom, demo_name="demo1", 
         "+set", "vid_geometry", resolution_geom,
         "+set", "vid_fullscreen", "0",
         "+set", "flt_upscaler", str(mode_id),
-        "+set", "flt_fsr_quality", str(quality),
+        "+set", "flt_upscaler_quality", str(quality),
         "+set", "flt_fsr4_variant", str(variant),
         "+set", "nextserver", "quit",
         "+demo", demo_name
@@ -171,9 +172,9 @@ def main():
     parser.add_argument("--bin", default="./q2rtx", help="Path to q2rtx binary (default: ./q2rtx)")
     parser.add_argument("--output", default="doc/benchmarks_2026.md", help="Output markdown path")
     parser.add_argument("--quick", action="store_true", help="Run only 720p for fast verification")
-    parser.add_argument("--modes", nargs="+", type=int, help="Specific mode IDs to benchmark (0..6)")
-    parser.add_argument("--quality", type=int, default=1, help="Quality preset (0: Native AA, 1: Quality, 2: Balanced, 3: Performance, 4: Ultra Performance)")
-    parser.add_argument("--variant", default="auto", help="FSR 4.1.2 variant (auto, 412_i8_2, 412_lite_i8, 412_i8, v07_i8)")
+    parser.add_argument("--modes", nargs="+", help="Specific mode keys to benchmark (off, fsr3, fsr4, xess, dlss, sgsr2, nis, auto)")
+    parser.add_argument("--quality", default="quality", help="Quality preset (native, quality, balanced, performance, ultra_performance)")
+    parser.add_argument("--variant", default="auto", help="FSR 4.1.2 variant (auto, 412_i8_2, 412_lite_i8, 412_i8, 412_fp8)")
     args = parser.parse_args()
 
     bin_path = os.path.abspath(args.bin)

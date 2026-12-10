@@ -6,13 +6,11 @@
 # The portable UniversalScalers-Vulkan target is also buildable as a standalone project.
 # Q2RTX consumes only its library here; its probe and validation executables
 # remain available from a dedicated extern/UniversalScalers-Vulkan build.
-if(IS_64_BIT AND CONFIG_VKPT_RENDERER AND CONFIG_VKPT_FSR3)
-    set(FFX_VK_PORTABLE_BUILD_TESTS OFF CACHE BOOL
-        "Build the portable FidelityFX Vulkan contract tests" FORCE)
-    set(FFX_VK_PORTABLE_BUILD_PROBE OFF CACHE BOOL
-        "Build the Vulkan device capability probe" FORCE)
-    set(FFX_VK_PORTABLE_INSTALL OFF CACHE BOOL
-        "Install portable headers, libraries, and a CMake package" FORCE)
+if(IS_64_BIT AND CONFIG_VKPT_RENDERER AND CONFIG_VKPT_UNIVERSAL_SCALERS)
+    set(USVK_BUILD_TESTS OFF CACHE BOOL "Build UniversalScalers-Vulkan tests" FORCE)
+    set(USVK_BUILD_PROBE OFF CACHE BOOL "Build usvk_capability_probe tool" FORCE)
+    set(USVK_BUILD_EXAMPLES OFF CACHE BOOL "Build minimal consumer examples" FORCE)
+    set(USVK_INSTALL OFF CACHE BOOL "Install UniversalScalers-Vulkan" FORCE)
     add_subdirectory(UniversalScalers-Vulkan)
 endif()
 
