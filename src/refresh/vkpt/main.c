@@ -181,6 +181,7 @@ VkptInit_t vkpt_initialization[] = {
 	{ "fsr",      vkpt_fsr_initialize,                 vkpt_fsr_destroy,                     VKPT_INIT_DEFAULT,            0 },
 	{ "fsr|",     vkpt_fsr_create_pipelines,           vkpt_fsr_destroy_pipelines,           VKPT_INIT_SWAPCHAIN_RECREATE
 	                                                                                         | VKPT_INIT_RELOAD_SHADER,      0 },
+	{ "dlss_nr",  vkpt_dlss_nr_initialize,             vkpt_dlss_nr_destroy,                 VKPT_INIT_SWAPCHAIN_RECREATE, 0 },
 
 	{ "physicalSky", vkpt_physical_sky_initialize,         vkpt_physical_sky_destroy,            VKPT_INIT_DEFAULT,        0 },
 	{ "physicalSky|", vkpt_physical_sky_create_pipelines,  vkpt_physical_sky_destroy_pipelines,  VKPT_INIT_RELOAD_SHADER,  0 },
@@ -497,11 +498,20 @@ static const char *optional_instance_extension_name[NUM_OPTIONAL_INSTANCE_EXTENS
 #undef VK_OPT_EXT_DO
 };
 
-#define OPTIONAL_DEVICE_EXTENSIONS					\
-	VK_OPT_EXT_DO(VK_KHR_LINE_RASTERIZATION)		\
-	VK_OPT_EXT_DO(VK_KHR_SHADER_NON_SEMANTIC_INFO)	\
-	VK_OPT_EXT_DO(VK_EXT_DEBUG_MARKER)				\
-	VK_OPT_EXT_DO(VK_KHR_COMPUTE_SHADER_DERIVATIVES)
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+#define VKPT_OPT_EXT_FLOAT8 VK_OPT_EXT_DO(VK_EXT_SHADER_FLOAT8)
+#else
+#define VKPT_OPT_EXT_FLOAT8
+#endif
+
+#define OPTIONAL_DEVICE_EXTENSIONS						\
+	VK_OPT_EXT_DO(VK_KHR_LINE_RASTERIZATION)			\
+	VK_OPT_EXT_DO(VK_KHR_SHADER_NON_SEMANTIC_INFO)		\
+	VK_OPT_EXT_DO(VK_EXT_DEBUG_MARKER)					\
+	VK_OPT_EXT_DO(VK_KHR_COMPUTE_SHADER_DERIVATIVES)	\
+	VK_OPT_EXT_DO(VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT) \
+	VK_OPT_EXT_DO(VK_KHR_COOPERATIVE_MATRIX)			\
+	VKPT_OPT_EXT_FLOAT8
 
 enum optional_device_extension_id
 {
@@ -746,7 +756,7 @@ create_swapchain(void)
 	/* Two or more images may be acquired by an FG render while the presentation engine
 	 * retains its minimum set. Scale swapchain requirements with multiplier (min + multiplier). */
 	uint32_t fg_multiplier = (cvar_flt_frame_generation_multiplier && cvar_flt_frame_generation_multiplier->integer >= 2)
-		? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, 4)
+		? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, FFX_VK_FRAME_GENERATION_MAX_SLOTS)
 		: 2u;
 	qvk.framegen_required_swap_chain_images =
 		ffxVkFrameGenerationRequiredImageCountMulti(surf_capabilities.minImageCount, fg_multiplier, true);
@@ -1370,6 +1380,17 @@ init_vulkan(void)
 		VkPhysicalDeviceLineRasterizationFeaturesKHR device_features_lines = {
 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_KHR,
 		};
+		VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR device_features_wml = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR,
+		};
+		VkPhysicalDeviceCooperativeMatrixFeaturesKHR device_features_coopmat = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
+		};
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+		VkPhysicalDeviceShaderFloat8FeaturesEXT device_features_float8 = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT,
+		};
+#endif
 		if (available_optional_device_extensions[OPT_EXT_VK_KHR_COMPUTE_SHADER_DERIVATIVES]) {
 			device_features_derivatives.pNext = device_features.pNext;
 			device_features.pNext = &device_features_derivatives;
@@ -1378,6 +1399,20 @@ init_vulkan(void)
 			device_features_lines.pNext = device_features.pNext;
 			device_features.pNext = &device_features_lines;
 		}
+		if (available_optional_device_extensions[OPT_EXT_VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT]) {
+			device_features_wml.pNext = device_features.pNext;
+			device_features.pNext = &device_features_wml;
+		}
+		if (available_optional_device_extensions[OPT_EXT_VK_KHR_COOPERATIVE_MATRIX]) {
+			device_features_coopmat.pNext = device_features.pNext;
+			device_features.pNext = &device_features_coopmat;
+		}
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+		if (available_optional_device_extensions[OPT_EXT_VK_EXT_SHADER_FLOAT8]) {
+			device_features_float8.pNext = device_features.pNext;
+			device_features.pNext = &device_features_float8;
+		}
+#endif
 		vkGetPhysicalDeviceFeatures2(qvk.physical_device, &device_features);
 		qvk.supports_fp16 = device_features_1_2.shaderFloat16 && features_16bit_storage.storageBuffer16BitAccess;
 		qvk.supports_int16 = device_features.features.shaderInt16;
@@ -1400,6 +1435,32 @@ init_vulkan(void)
 			device_features_1_2.shaderStorageImageArrayNonUniformIndexing;
 		qvk.supports_debug_lines = device_features.features.fillModeNonSolid && device_features.features.wideLines;
 		qvk.supports_smooth_lines = qvk.supports_debug_lines && device_features_lines.smoothLines;
+		qvk.supports_storage_buffer_8bit = device_features_1_2.storageBuffer8BitAccess;
+		qvk.supports_subgroup_extended_types = device_features_1_2.shaderSubgroupExtendedTypes;
+		qvk.supports_vulkan_memory_model = device_features_1_2.vulkanMemoryModel;
+		qvk.supports_vulkan_memory_model_device_scope = device_features_1_2.vulkanMemoryModelDeviceScope;
+		qvk.supports_scalar_block_layout = device_features_1_2.scalarBlockLayout;
+		qvk.supports_subgroup_size_control = device_features_1_3.subgroupSizeControl;
+		qvk.supports_synchronization2 = device_features_1_3.synchronization2;
+		qvk.supports_workgroup_memory_explicit_layout =
+			available_optional_device_extensions[OPT_EXT_VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT] &&
+			device_features_wml.workgroupMemoryExplicitLayout &&
+			device_features_wml.workgroupMemoryExplicitLayout8BitAccess &&
+			device_features_wml.workgroupMemoryExplicitLayout16BitAccess;
+		qvk.supports_cooperative_matrix =
+			available_optional_device_extensions[OPT_EXT_VK_KHR_COOPERATIVE_MATRIX] &&
+			device_features_coopmat.cooperativeMatrix;
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+		qvk.supports_shader_float8 =
+			available_optional_device_extensions[OPT_EXT_VK_EXT_SHADER_FLOAT8] &&
+			device_features_float8.shaderFloat8;
+		qvk.supports_shader_float8_coopmat =
+			qvk.supports_shader_float8 &&
+			device_features_float8.shaderFloat8CooperativeMatrix;
+#else
+		qvk.supports_shader_float8 = false;
+		qvk.supports_shader_float8_coopmat = false;
+#endif
 	}
 	Com_Printf("FP16 support: %s\n", qvk.supports_fp16 ? "yes" : "no");
 	Com_Printf("INT8/DOT4 support: %s/%s\n",
@@ -1497,21 +1558,28 @@ init_vulkan(void)
 	VkPhysicalDeviceVulkan12Features device_features_vk12 = {
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
 		.descriptorIndexing = VK_TRUE,
+		.storageBuffer8BitAccess = qvk.supports_storage_buffer_8bit,
 		.shaderFloat16 = qvk.supports_fp16,
 		.shaderInt8 = qvk.supports_int8,
+		.shaderSubgroupExtendedTypes = qvk.supports_subgroup_extended_types,
 		.uniformBufferStandardLayout = qvk.supports_uniform_buffer_standard_layout,
+		.scalarBlockLayout = qvk.supports_scalar_block_layout,
 		.shaderUniformBufferArrayNonUniformIndexing = qvk.supports_ubo_nonuniform_indexing,
 		.shaderSampledImageArrayNonUniformIndexing = VK_TRUE,
 		.shaderStorageBufferArrayNonUniformIndexing = VK_TRUE,
 		.shaderStorageImageArrayNonUniformIndexing = qvk.supports_storage_image_nonuniform_indexing,
 		.runtimeDescriptorArray = VK_TRUE,
 		.samplerFilterMinmax = VK_TRUE,
+		.vulkanMemoryModel = qvk.supports_vulkan_memory_model,
+		.vulkanMemoryModelDeviceScope = qvk.supports_vulkan_memory_model_device_scope,
 		.bufferDeviceAddress = VK_TRUE,
 		.bufferDeviceAddressMultiDevice = qvk.device_count > 1 ? VK_TRUE : VK_FALSE,
 	};
 	VkPhysicalDeviceVulkan13Features device_features_vk13 = {
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
 		.pNext = &device_features_vk12,
+		.subgroupSizeControl = qvk.supports_subgroup_size_control,
+		.synchronization2 = qvk.supports_synchronization2,
 		.shaderIntegerDotProduct = qvk.supports_dot4,
 	};
 	VkPhysicalDeviceFeatures2 device_features = {
@@ -1634,6 +1702,38 @@ init_vulkan(void)
 		cs_deriv_feat.pNext = device_features.pNext;
 		device_features.pNext = &cs_deriv_feat;
 	}
+
+	VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR wml_feat = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR,
+		.workgroupMemoryExplicitLayout = VK_TRUE,
+		.workgroupMemoryExplicitLayout8BitAccess = VK_TRUE,
+		.workgroupMemoryExplicitLayout16BitAccess = VK_TRUE,
+	};
+	if (qvk.supports_workgroup_memory_explicit_layout) {
+		wml_feat.pNext = device_features.pNext;
+		device_features.pNext = &wml_feat;
+	}
+
+	VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopmat_feat = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
+		.cooperativeMatrix = VK_TRUE,
+	};
+	if (qvk.supports_cooperative_matrix) {
+		coopmat_feat.pNext = device_features.pNext;
+		device_features.pNext = &coopmat_feat;
+	}
+
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+	VkPhysicalDeviceShaderFloat8FeaturesEXT float8_feat = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT,
+		.shaderFloat8 = qvk.supports_shader_float8,
+		.shaderFloat8CooperativeMatrix = qvk.supports_shader_float8_coopmat,
+	};
+	if (qvk.supports_shader_float8) {
+		float8_feat.pNext = device_features.pNext;
+		device_features.pNext = &float8_feat;
+	}
+#endif
 
 	/* create device and queue */
 	result = vkCreateDevice(qvk.physical_device, &dev_create_info, NULL, &qvk.device);
@@ -3105,11 +3205,10 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 		ubo->flt_taa = 0;
 	}
 
-	if (qvk.effective_aa_mode == AA_MODE_UPSCALE || fsr_enabled)
+	uint32_t fsr_phases = fsr_enabled ? vkpt_fsr_jitter_phase_count() : NUM_TAA_SAMPLES;
+	if ((qvk.effective_aa_mode == AA_MODE_UPSCALE || fsr_enabled) && fsr_phases > 0u)
 	{
-		uint32_t phase_count = fsr_enabled
-			? vkpt_fsr_jitter_phase_count() : NUM_TAA_SAMPLES;
-		phase_count = max(1u, min((uint32_t)NUM_TAA_SAMPLES, phase_count));
+		uint32_t phase_count = max(1u, min((uint32_t)NUM_TAA_SAMPLES, fsr_phases));
 		int taa_index = (int)(qvk.frame_counter % phase_count);
 		ubo->sub_pixel_jitter[0] = taa_samples[taa_index][0];
 		ubo->sub_pixel_jitter[1] = taa_samples[taa_index][1];
@@ -3571,6 +3670,8 @@ R_RenderFrame_RTX(refdef_t *fd)
 			vkpt_tone_mapping_record_cmd_buffer(post_cmd_buf, frame_time <= 0.f ? frame_wallclock_time : frame_time);
 		}
 		END_PERF_MARKER(post_cmd_buf, PROFILER_TONE_MAPPING);
+
+		vkpt_dlss_nr_record_cmd_buffer(post_cmd_buf);
 
 		if (qvk.framegen_present_active) {
 			bool generated_frame_safe = false;
@@ -4169,7 +4270,7 @@ R_EndFrame_RTX(void)
 
 	if (qvk.framegen_present_active) {
 		uint32_t fg_multiplier = (cvar_flt_frame_generation_multiplier && cvar_flt_frame_generation_multiplier->integer >= 2)
-			? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, 4)
+			? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, FFX_VK_FRAME_GENERATION_MAX_SLOTS)
 			: 2u;
 		/* The portable plan deliberately retains the acquired WSI semaphore with
 		 * each slot. It also substitutes the real scene on an FI reset/rejection

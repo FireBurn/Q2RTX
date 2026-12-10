@@ -263,6 +263,7 @@ SET(SRC_VKPT
 	refresh/vkpt/draw.c
 	refresh/vkpt/fog.c
 	refresh/vkpt/cameras.c
+	refresh/vkpt/dlss_nr.c
 	refresh/vkpt/freecam.c
 	refresh/vkpt/fsr.c
 	refresh/vkpt/main.c
@@ -639,6 +640,9 @@ IF (TARGET client)
                 ffx-vulkan::xess-recovered
                 ffx-vulkan::mlframegen-contract
                 ffx-vulkan::unified-sr
+                ffx-vulkan::sgsr2
+                ffx-vulkan::nis
+                ffx-vulkan::dlss-nr
                 ffx-vulkan::temporal-lifecycle
                 ffx-vulkan::fsr4-v07-vulkan
                 ffx-vulkan::fsr3-vk-backend-3.1.5

@@ -1,11 +1,35 @@
 # FidelityFX Vulkan implementation TODO
 
-Last updated: 2026-11-08 (Europe/London)
+Last updated: 2026-12-10 (Europe/London)
 
 Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 `[ ]` not started, `[R]` research/unknown viability.
 
-## Current priority — Universal Multi-Vendor Scalers, Intel XeSS Multi-Preset & Automated Benchmarks (2026-11-08)
+## Current priority — 2026 Upscaler Releases, SGSR 2, NIS & Regression Hardening (2026-12-10)
+
+- [x] Bug-prevention hardening (`ffx_vk_memory_utils.h`, C11 headers, tools):
+  - Unified all Vulkan `VkDeviceMemory` allocations across bridges, portable FSR3, FSR3.1.6 framegen, FSR4, and XeSS helpers onto `ffxVkSelectMemoryTypeIndex` (skips protected, unrequested `DEVICE_COHERENT_BIT_AMD`, unrequested `LAZILY_ALLOCATED`, discrete vs UMA fallback, `HOST_COHERENT` preference) with `ffx_vk_memory_type_selection` unit test.
+  - Added strict C11 `-std=c11 -Wall -Wextra -Werror` + C++17 `ffx_vk_public_headers_self_contained` test and CI `-DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF`.
+  - Copied `tools/extract_fsr412_vk.py` into standalone `extern/ffx-vulkan/tools/` (Issue #3) with `ffx_vk_docs_and_tools` CTest.
+  - Fixed `fsr3_3_1_6_framegen_api_smoke.cpp` to return 77 (CTest skip) when no Vulkan driver is present alongside validation layers, and added transient retirement accounting check in `fsr3_3_1_5_bridge_test.cpp`.
+- [x] 2026 SDK contract & shader upgrades:
+  - **AMD FSR SDK v2.4.0 -> FSR 3.1.6**: upgraded upscaler shaders (`PreviousFrameUpscaleSize()` in `HistorySample16`), regenerated 11 SPIR-V modules + `ffx_vk_fsr3_3_1_5_embedded_spirv.h`, updated `CURRENT_SHA256SUMS` and `UPSTREAM.md`.
+  - **NVIDIA DLSS 4.5**: added Models E/J/K/M/L selection (`flt_dlss_preset` `"auto"`/`"k"`/`"m"`/`"l"`/`"j"`/`"e"`), live model selection `ffxVkDlssPipelineSetActiveModel`, Ray Reconstruction Preset F (`FFX_VK_DLSS_MODEL_4_5_RR_TRANSFORMER_F`), UI Recomposition Preset B (`FFX_VK_DLSS_FLAG_FG_UI_RECOMPOSITION_B`), and 5x/6x Multi-Frame Generation slot support (`FFX_VK_FRAME_GENERATION_MAX_SLOTS = 6`).
+  - **AMD FSR RR 1.2.1 & MLFG 4.0.2 / Swapchain 4.0.0 contracts**: added standalone AO/SO denoising (`FFX_VK_RR_DISPATCH_FLAG_STANDALONE_OCCLUSION`), `FFX_VK_RR_DISPATCH_FLAG_NON_ENCODED_ALBEDO`, `FFX_VK_RR_DISPATCH_FLAG_DLSS_RR_PRESET_F`, and 5x/6x MLFG interpolation modes + driver-assisted pacing flag (`FFX_VK_MLFRAMEGEN_FLAG_DRIVER_ASSISTED_PACING`).
+  - **Intel XeSS 3.0.2**: added `FFX_VK_XESS_QUALITY_NATIVE_AA = 6` plus `Ultra Quality` (1.5x) / `Ultra Quality Plus` (1.3x) replay ratio presets.
+- [x] New card-agnostic open-source upscalers:
+  - **Qualcomm SGSR 2 (`ffx-vulkan::sgsr2`)**: 2-pass compute pipeline (`sgsr2_convert.comp`, `sgsr2_upscale.comp`), validated SPIR-V, strict C11 implementation, `ffx_vk_sgsr2_test`.
+  - **NVIDIA Image Scaling v1.0.3 (`ffx-vulkan::nis`)**: single-pass 6-tap directional polyphase & adaptive sharpener (`nis_scaler.comp`), dual LDR / Linear HDR (`preExposure`), `ffx_vk_nis_test`.
+- [x] Downstream integration & UI controls:
+  - Real Vulkan 1.2/1.3 + `VK_KHR_cooperative_matrix` probing in `ffx_vk_unified_sr.c` alongside SGSR 2 and NIS dispatch routing.
+  - Added `FFX_VK_SCALER_QUALCOMM_SGSR2`, `FFX_VK_SCALER_NVIDIA_NIS`, `FFX_VK_SCALER_OPTION_DLSS_PRESET`, and `ffxVkScalerAvailableMaskFromCaps` in `ffx_vk_scaler_catalog.h` and `ffx_vk_all_scalers.h`.
+  - Integrated SGSR 2 (Mode 7), NIS (Mode 8), and `flt_dlss_preset` into Q2RTX `src/refresh/vkpt/fsr.c` and `src/client/ui/scaler.c`.
+- [x] Full verification passed (without exceeding 76°C RX 6800M junction temp):
+  - Standalone `UniversalScalers-Vulkan` (strict C11, `FFX_VK_PORTABLE_INSTALL=ON`): **53/53 CTests passed (100%)**.
+  - Root Q2RTX build & CTest: **6/6 CTests passed (100%)** including `video_menu_layout`.
+  - Live RX 6800M (`RADV NAVI22`) `vk_validation 1` `demo1` runs (640x480, `pt_num_bounce_rays 0`): Mode 3 (FSR 3.1.6: 94.56 fps, 0 VUIDs), Mode 5 (DLSS 4.5 Preset M: 151.99 fps, 0 VUIDs), Mode 7 (Qualcomm SGSR 2: 149.90 fps, 0 VUIDs), Mode 8 (NVIDIA NIS v1.0.3: 148.44 fps, 0 VUIDs).
+
+## Previous priority — Universal Multi-Vendor Scalers, Intel XeSS Multi-Preset & Automated Benchmarks (2026-11-08)
 
 - [x] Intel XeSS 2.0.2 Multi-Preset U-Net Extension:
   - Extended recovered XeSS 2.0.2 INT8/DP4a neural pipeline beyond Quality preset to support Native AA (1.0x), Quality (1.7x), Balanced (2.0x), Performance (2.3x), and Ultra Performance (3.0x).

@@ -1,7 +1,24 @@
 # FidelityFX Vulkan handover
 
-Last updated: 2026-11-08, Europe/London.  Update this file at every meaningful
+Last updated: 2026-12-10, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
+
+## 2026-12-10 Milestone — FSR 3.1.6, DLSS 4.5, XeSS 3.0.2, SGSR 2, NIS & Regression Hardening
+
+- **Bug Prevention & Cross-Driver Hardening**:
+  - Created `ffx_vk_memory_utils.h` (`ffxVkSelectMemoryTypeIndex`) and migrated all internal Vulkan memory allocations (bridges, FSR3 portable, FSR3.1.6 FG, FSR4, XeSS helpers) to uniformly reject protected, unrequested `DEVICE_COHERENT_BIT_AMD`, and unrequested `LAZILY_ALLOCATED` memory types with UMA fallback. Added 9-case `ffx_vk_memory_type_selection` test.
+  - Added `ffx_vk_public_headers_self_contained` (`-std=c11 -Wall -Wextra -Werror` & C++17) + CI `-DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF` to catch missing `<stdbool.h>` / header self-containment regressions immediately.
+  - Added `tools/extract_fsr412_vk.py` directly inside `extern/ffx-vulkan/tools/` (Issue #3) and `ffx_vk_docs_and_tools` test.
+  - Added transient descriptor/CB retirement checks in `fsr3_3_1_5_bridge_test.cpp` and clean CTest skip (`return 77`) in `fsr3_3_1_6_framegen_api_smoke.cpp` when validation layers are installed without a driver.
+- **2026 SDK Upgrades & New Card-Agnostic Scalers**:
+  - **AMD FSR 3.1.6** (SDK v2.4.0 `PreviousFrameUpscaleSize()` in `HistorySample16`), regenerated 11 SPIR-V modules + hashes.
+  - **NVIDIA DLSS 4.5** Presets E/J/K/M/L (`ffxVkDlssRecommendedModelForPreset`, `ffxVkDlssPipelineSetActiveModel`, `cvar_flt_dlss_preset`), Ray Reconstruction Preset F, UI Recomposition Preset B, and **5x/6x Multi-Frame Generation** policy (`FFX_VK_FRAME_GENERATION_MAX_SLOTS = 6`).
+  - **AMD FSR RR 1.2.1 & MLFG 4.0.2 / Swapchain 4.0.0** contract updates (`FFX_VK_RR_DISPATCH_FLAG_STANDALONE_OCCLUSION`, `NON_ENCODED_ALBEDO`, `DLSS_RR_PRESET_F`, 5x/6x MLFG factors, driver-assisted pacing).
+  - **Intel XeSS 3.0.2** `Native AA`, `Ultra Quality`, and `Ultra Quality Plus` presets.
+  - **Qualcomm SGSR 2 (`ffx-vulkan::sgsr2`)**: 2-pass temporal compute upscaler (`sgsr2_convert.comp`, `sgsr2_upscale.comp`), BSD-3-Clause.
+  - **NVIDIA NIS v1.0.3 (`ffx-vulkan::nis`)**: single-pass directional spatial upscaler & adaptive sharpener (`nis_scaler.comp`), MIT.
+  - Upgraded `ffx_vk_unified_sr.c` to real Vulkan 1.2/1.3 + `VK_KHR_cooperative_matrix` capability probing and wired Q2RTX modes 7 (SGSR 2) & 8 (NIS) plus UI preset selection.
+  - **Verified**: Standalone CTests **53/53 passed**, root Q2RTX CTests **6/6 passed**, and live RX 6800M (`RADV NAVI22`) `vk_validation 1` `demo1` runs passed with **0 `VUID-` errors** across Mode 3 (FSR 3.1.6: 94.56 fps), Mode 5 (DLSS 4.5 Preset M: 151.99 fps), Mode 7 (SGSR 2: 149.90 fps), and Mode 8 (NIS v1.0.3: 148.44 fps) while keeping GPU junction <= 76°C.
 
 ## UniversalScalers-Vulkan community fixes (2026-12-09)
 

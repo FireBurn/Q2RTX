@@ -39,6 +39,7 @@ static const char *binding(int model, int option)
     case FFX_VK_SCALER_OPTION_AUTO_EXPOSURE: return "flt_fsr4_auto_exposure";
     case FFX_VK_SCALER_OPTION_DYNAMIC_RESOLUTION: return "flt_fsr4_dynamic_resolution";
     case FFX_VK_SCALER_OPTION_VARIANT: return "flt_fsr4_variant";
+    case FFX_VK_SCALER_OPTION_DLSS_PRESET: return "flt_dlss_preset";
     default: return NULL;
     }
 }
@@ -65,6 +66,31 @@ static const char *variant_index_to_string(int index)
     static const char *variants[] = { "auto", "412_i8_2", "412_lite_i8", "412_i8", "v07_i8" };
     if (index >= 0 && index < 5)
         return variants[index];
+    return "auto";
+}
+
+static int dlss_preset_string_to_index(const char *s)
+{
+    if (!s || !s[0])
+        return 0;
+    if (!Q_stricmp(s, "k") || !strcmp(s, "1"))
+        return 1;
+    if (!Q_stricmp(s, "m") || !strcmp(s, "2"))
+        return 2;
+    if (!Q_stricmp(s, "l") || !strcmp(s, "3"))
+        return 3;
+    if (!Q_stricmp(s, "j") || !strcmp(s, "4"))
+        return 4;
+    if (!Q_stricmp(s, "e") || !strcmp(s, "5"))
+        return 5;
+    return 0;
+}
+
+static const char *dlss_preset_index_to_string(int index)
+{
+    static const char *presets[] = { "auto", "k", "m", "l", "j", "e" };
+    if (index >= 0 && index < 6)
+        return presets[index];
     return "auto";
 }
 
@@ -113,6 +139,8 @@ static void apply_settings(void)
             Cvar_SetValue(value, ffxVkScalerOption(i)->defaultValue, FROM_MENU);
         if (i == FFX_VK_SCALER_OPTION_VARIANT) {
             Cvar_Set("flt_fsr4_variant", variant_index_to_string((int)value->value));
+        } else if (i == FFX_VK_SCALER_OPTION_DLSS_PRESET) {
+            Cvar_Set("flt_dlss_preset", dlss_preset_index_to_string((int)value->value));
         } else {
             Cvar_SetByVar(Cvar_WeakGet(binding(model, i)), value->string, FROM_MENU);
         }
@@ -142,6 +170,10 @@ static bool scaler_push(menuFrameWork_t *menu)
                 cvar_t *effective = Cvar_FindVar("flt_fsr4_variant");
                 if (effective)
                     Cvar_SetValue(saved, (float)variant_string_to_index(effective->string), FROM_CODE);
+            } else if (i == FFX_VK_SCALER_OPTION_DLSS_PRESET) {
+                cvar_t *effective = Cvar_FindVar("flt_dlss_preset");
+                if (effective)
+                    Cvar_SetValue(saved, (float)dlss_preset_string_to_index(effective->string), FROM_CODE);
             } else {
                 cvar_t *effective = Cvar_FindVar(binding(model, i));
                 if (effective && ffxVkScalerOptionValueValid(model, i, effective->value))
@@ -187,16 +219,16 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
     available_models = Cvar_WeakGet("flt_scaler_available");
     selector->generic.type = MTYPE_PAIRS;
     selector->generic.name = UI_CopyString("model");
-    selector->generic.status = UI_CopyString("Choose an upscaler model. Only its applicable settings appear below. Supports AMD FSR 3 / FSR 4.1.2 (RDNA2 INT8), Intel XeSS 2.0.2 (Multi-Preset INT8/DP4a U-Net), and NVIDIA DLSS 4 / d4r Model K.");
+    selector->generic.status = UI_CopyString("Choose an upscaler model. Supports AMD FSR 3.1.6 / FSR 4.1.2 (RDNA2 INT8), Intel XeSS 2.0.2/3.0, NVIDIA DLSS 4.5 / d4r (Models K/M/L), Qualcomm SGSR 2, and NVIDIA NIS v1.0.3.");
     selector->generic.change = settings_changed;
     selector->cvar = model_cvar;
     selector->numItems = FFX_VK_SCALER_COUNT;
     selector->itemnames = UI_Mallocz((FFX_VK_SCALER_COUNT + 1) * sizeof(char *));
     selector->itemvalues = UI_Mallocz((FFX_VK_SCALER_COUNT + 1) * sizeof(char *));
-    for (int model = 0; model < FFX_VK_SCALER_COUNT; ++model) {
-        const FfxVkScalerModel *m = ffxVkScalerModel(model);
-        selector->itemnames[model] = UI_CopyString(m->label);
-        selector->itemvalues[model] = UI_CopyString(va("%d", model));
+    for (int i = 0; i < FFX_VK_SCALER_COUNT; ++i) {
+        const FfxVkScalerModel *m = ffxVkScalerModelByDisplayOrder(i);
+        selector->itemnames[i] = UI_CopyString(m->label);
+        selector->itemvalues[i] = UI_CopyString(va("%d", (int)m->id));
     }
     Menu_AddItem(menu, selector);
 
@@ -214,11 +246,14 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
             if (i == FFX_VK_SCALER_OPTION_VARIANT && legacy) {
                 Q_snprintf(legacy_val, sizeof(legacy_val), "%d",
                            variant_string_to_index(legacy->string));
+            } else if (i == FFX_VK_SCALER_OPTION_DLSS_PRESET && legacy) {
+                Q_snprintf(legacy_val, sizeof(legacy_val), "%d",
+                           dlss_preset_string_to_index(legacy->string));
             }
             /* Seed new preferences from existing engine settings. Cvar_Get
              * retains an already archived per-model value on later loads. */
             settings[model][i] = Cvar_Get(name,
-                (i == FFX_VK_SCALER_OPTION_VARIANT && legacy) ? legacy_val :
+                ((i == FFX_VK_SCALER_OPTION_VARIANT || i == FFX_VK_SCALER_OPTION_DLSS_PRESET) && legacy) ? legacy_val :
                 (legacy && ffxVkScalerOptionValueValid(model, i, legacy->value) ?
                  legacy->string : initial), CVAR_ARCHIVE);
             menuCommon_t *item;
