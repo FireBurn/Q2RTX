@@ -2667,9 +2667,11 @@ uint32_t vkpt_upscaler_jitter_phase_count(void)
         return 0;
 #ifdef VKPT_FSR3
     if (requested_upscaler() == FFX_VK_SCALER_NVIDIA_NIS ||
+        requested_upscaler() == FFX_VK_SCALER_NVIDIA_DLSS ||
         (requested_upscaler() == FFX_VK_SCALER_UNIFIED_AUTO &&
          usr_slots[VKPT_USR_SLOT_UNIFIED].ok &&
-         usr_slots[VKPT_USR_SLOT_UNIFIED].ctx.activeUpscaler == FFX_VK_UPSCALER_NIS))
+         (usr_slots[VKPT_USR_SLOT_UNIFIED].ctx.activeUpscaler == FFX_VK_UPSCALER_NIS ||
+          usr_slots[VKPT_USR_SLOT_UNIFIED].ctx.activeUpscaler == FFX_VK_UPSCALER_DLSS)))
         return 0;
     if (!fsr4_is_enabled()) {
         float ratio = (float)qvk.extent_unscaled.width /
