@@ -504,6 +504,12 @@ static const char *optional_instance_extension_name[NUM_OPTIONAL_INSTANCE_EXTENS
 #define VKPT_OPT_EXT_FLOAT8
 #endif
 
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+#define VKPT_OPT_EXT_COOPMAT2 VK_OPT_EXT_DO(VK_NV_COOPERATIVE_MATRIX_2)
+#else
+#define VKPT_OPT_EXT_COOPMAT2
+#endif
+
 #define OPTIONAL_DEVICE_EXTENSIONS						\
 	VK_OPT_EXT_DO(VK_KHR_LINE_RASTERIZATION)			\
 	VK_OPT_EXT_DO(VK_KHR_SHADER_NON_SEMANTIC_INFO)		\
@@ -511,7 +517,8 @@ static const char *optional_instance_extension_name[NUM_OPTIONAL_INSTANCE_EXTENS
 	VK_OPT_EXT_DO(VK_KHR_COMPUTE_SHADER_DERIVATIVES)	\
 	VK_OPT_EXT_DO(VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT) \
 	VK_OPT_EXT_DO(VK_KHR_COOPERATIVE_MATRIX)			\
-	VKPT_OPT_EXT_FLOAT8
+	VKPT_OPT_EXT_FLOAT8									\
+	VKPT_OPT_EXT_COOPMAT2
 
 enum optional_device_extension_id
 {
@@ -1386,11 +1393,21 @@ init_vulkan(void)
 		VkPhysicalDeviceCooperativeMatrixFeaturesKHR device_features_coopmat = {
 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
 		};
+		VkPhysicalDeviceVariablePointersFeatures device_features_varptr = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES,
+		};
 #ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
 		VkPhysicalDeviceShaderFloat8FeaturesEXT device_features_float8 = {
 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT,
 		};
 #endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+		VkPhysicalDeviceCooperativeMatrix2FeaturesNV device_features_coopmat2 = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV,
+		};
+#endif
+		device_features_varptr.pNext = device_features.pNext;
+		device_features.pNext = &device_features_varptr;
 		if (available_optional_device_extensions[OPT_EXT_VK_KHR_COMPUTE_SHADER_DERIVATIVES]) {
 			device_features_derivatives.pNext = device_features.pNext;
 			device_features.pNext = &device_features_derivatives;
@@ -1411,6 +1428,12 @@ init_vulkan(void)
 		if (available_optional_device_extensions[OPT_EXT_VK_EXT_SHADER_FLOAT8]) {
 			device_features_float8.pNext = device_features.pNext;
 			device_features.pNext = &device_features_float8;
+		}
+#endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+		if (available_optional_device_extensions[OPT_EXT_VK_NV_COOPERATIVE_MATRIX_2]) {
+			device_features_coopmat2.pNext = device_features.pNext;
+			device_features.pNext = &device_features_coopmat2;
 		}
 #endif
 		vkGetPhysicalDeviceFeatures2(qvk.physical_device, &device_features);
@@ -1461,12 +1484,27 @@ init_vulkan(void)
 		qvk.supports_shader_float8 = false;
 		qvk.supports_shader_float8_coopmat = false;
 #endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+		qvk.supports_coopmat2_conversions =
+			available_optional_device_extensions[OPT_EXT_VK_NV_COOPERATIVE_MATRIX_2] &&
+			device_features_coopmat2.cooperativeMatrixConversions;
+#else
+		qvk.supports_coopmat2_conversions = false;
+#endif
+		qvk.supports_variable_pointers =
+			device_features_varptr.variablePointers &&
+			device_features_varptr.variablePointersStorageBuffer;
 	}
 	Com_Printf("FP16 support: %s\n", qvk.supports_fp16 ? "yes" : "no");
 	Com_Printf("INT8/DOT4 support: %s/%s\n",
 		qvk.supports_int8 ? "yes" : "no", qvk.supports_dot4 ? "yes" : "no");
 	Com_Printf("Compute derivative group-linear support: %s\n",
 		qvk.supports_compute_derivatives ? "yes" : "no");
+	Com_Printf("ML CoopMat/FP8/CoopMat2/VarPtr support: %s/%s/%s/%s\n",
+		qvk.supports_cooperative_matrix ? "yes" : "no",
+		qvk.supports_shader_float8_coopmat ? "yes" : "no",
+		qvk.supports_coopmat2_conversions ? "yes" : "no",
+		qvk.supports_variable_pointers ? "yes" : "no");
 	Com_Printf("Debug lines support: %s%s\n", qvk.supports_debug_lines ? "yes" : "no", qvk.supports_smooth_lines ? " (smooth)" : "");
 
 	vkGetPhysicalDeviceMemoryProperties(qvk.physical_device, &qvk.mem_properties);
@@ -1723,6 +1761,16 @@ init_vulkan(void)
 		device_features.pNext = &coopmat_feat;
 	}
 
+	VkPhysicalDeviceVariablePointersFeatures varptr_feat = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES,
+		.variablePointersStorageBuffer = VK_TRUE,
+		.variablePointers = VK_TRUE,
+	};
+	if (qvk.supports_variable_pointers) {
+		varptr_feat.pNext = device_features.pNext;
+		device_features.pNext = &varptr_feat;
+	}
+
 #ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
 	VkPhysicalDeviceShaderFloat8FeaturesEXT float8_feat = {
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT,
@@ -1732,6 +1780,17 @@ init_vulkan(void)
 	if (qvk.supports_shader_float8) {
 		float8_feat.pNext = device_features.pNext;
 		device_features.pNext = &float8_feat;
+	}
+#endif
+
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+	VkPhysicalDeviceCooperativeMatrix2FeaturesNV coopmat2_feat = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV,
+		.cooperativeMatrixConversions = VK_TRUE,
+	};
+	if (qvk.supports_coopmat2_conversions) {
+		coopmat2_feat.pNext = device_features.pNext;
+		device_features.pNext = &coopmat2_feat;
 	}
 #endif
 

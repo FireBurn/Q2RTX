@@ -150,8 +150,13 @@ static void Static_Draw(menuStatic_t *s)
     char display[MAX_STRING_CHARS];
     size_t length, maximum;
 
-    if (s->generic.flags & QMF_CUSTOM_COLOR) {
+    const bool custom_color = (s->generic.flags & QMF_CUSTOM_COLOR) != 0;
+    const bool grayed = (s->generic.flags & QMF_GRAYED) != 0;
+
+    if (custom_color) {
         R_SetColor(s->generic.color.u32);
+    } else if (grayed) {
+        R_SetColor(uis.color.disabled.u32);
     }
 
     if (!s->cvar) {
@@ -182,7 +187,7 @@ static void Static_Draw(menuStatic_t *s)
                       s->generic.uiFlags, display);
     }
 
-    if (s->generic.flags & QMF_CUSTOM_COLOR) {
+    if (custom_color || grayed) {
         R_ClearColor();
     }
 }
@@ -620,6 +625,42 @@ void SpinControl_Init(menuSpinControl_t *s)
                              maxLength * CHAR_WIDTH;
 }
 
+static bool spin_choice_enabled(const menuSpinControl_t *s, int idx)
+{
+    if (idx < 0 || idx >= s->numItems)
+        return false;
+    if (!s->enabledMask || idx >= 32)
+        return true;
+    return (s->enabledMask & (1u << idx)) != 0;
+}
+
+static int spin_advance(menuSpinControl_t *s, int dir)
+{
+    if (!s->numItems)
+        return QMS_BEEP;
+
+    int start = s->curvalue;
+    int next = start;
+    for (int step = 0; step < s->numItems; step++) {
+        next += dir;
+        if (next < 0)
+            next = s->numItems - 1;
+        else if (next >= s->numItems)
+            next = 0;
+
+        if (spin_choice_enabled(s, next)) {
+            if (next == start)
+                return QMS_BEEP;
+            s->curvalue = next;
+            if (s->generic.change)
+                s->generic.change(&s->generic);
+            return QMS_MOVE;
+        }
+    }
+
+    return QMS_BEEP;
+}
+
 /*
 =================
 SpinControl_DoEnter
@@ -627,19 +668,7 @@ SpinControl_DoEnter
 */
 static int SpinControl_DoEnter(menuSpinControl_t *s)
 {
-    if (!s->numItems)
-        return QMS_BEEP;
-
-    s->curvalue++;
-
-    if (s->curvalue >= s->numItems)
-        s->curvalue = 0;
-
-    if (s->generic.change) {
-        s->generic.change(&s->generic);
-    }
-
-    return QMS_MOVE;
+    return spin_advance(s, 1);
 }
 
 /*
@@ -649,22 +678,7 @@ SpinControl_DoSlide
 */
 static int SpinControl_DoSlide(menuSpinControl_t *s, int dir)
 {
-    if (!s->numItems)
-        return QMS_BEEP;
-
-    s->curvalue += dir;
-
-    if (s->curvalue < 0) {
-        s->curvalue = s->numItems - 1;
-    } else if (s->curvalue >= s->numItems) {
-        s->curvalue = 0;
-    }
-
-    if (s->generic.change) {
-        s->generic.change(&s->generic);
-    }
-
-    return QMS_MOVE;
+    return spin_advance(s, dir >= 0 ? 1 : -1);
 }
 
 /*
@@ -675,6 +689,10 @@ SpinControl_Draw
 static void SpinControl_Draw(menuSpinControl_t *s)
 {
     const char *name;
+
+    if (s->generic.flags & QMF_GRAYED) {
+        R_SetColor(uis.color.disabled.u32);
+    }
 
     UI_DrawString(s->generic.x + LCOLUMN_OFFSET, s->generic.y,
                   s->generic.uiFlags | UI_RIGHT | UI_ALTCOLOR, s->generic.name);
@@ -693,6 +711,10 @@ static void SpinControl_Draw(menuSpinControl_t *s)
 
     UI_DrawString(s->generic.x + RCOLUMN_OFFSET, s->generic.y,
                   s->generic.uiFlags, name);
+
+    if (s->generic.flags & QMF_GRAYED) {
+        R_ClearColor();
+    }
 }
 
 /*

@@ -247,6 +247,8 @@ typedef struct QVK_s {
 	bool                        supports_cooperative_matrix;
 	bool                        supports_shader_float8;
 	bool                        supports_shader_float8_coopmat;
+	bool                        supports_coopmat2_conversions;
+	bool                        supports_variable_pointers;
 
 	cmd_buf_group_t             cmd_buffers_graphics;
 	cmd_buf_group_t             cmd_buffers_transfer;

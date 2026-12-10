@@ -236,6 +236,9 @@ static bool fsr4_device_is_capable(void)
         !qvk.supports_dot4 ||
         !qvk.supports_storage_image_extended_formats ||
         !qvk.supports_storage_image_write_without_format) {
+        Q_strlcpy(fsr4_unavailable_reason,
+                  "fallback: requires FP16, INT16, integer dot product, and storage images",
+                  sizeof(fsr4_unavailable_reason));
         Com_WPrintf("FSR4: required FP16/INT16/DOT4/storage "
                     "features are unavailable; using fallback.\n");
         return false;
@@ -269,6 +272,8 @@ cvar_t *cvar_flt_fsr4_auto_exposure = NULL;
 cvar_t *cvar_flt_fsr4_dynamic_resolution = NULL;
 cvar_t *cvar_flt_fsr4_variant = NULL;
 cvar_t *cvar_flt_dlss_preset = NULL;
+cvar_t *cvar_flt_xess_variant = NULL;
+cvar_t *cvar_flt_dlss_backend = NULL;
 cvar_t *cvar_flt_frame_generation = NULL;
 cvar_t *cvar_flt_frame_generation_multiplier = NULL;
 cvar_t *cvar_flt_frame_generation_backend = NULL;
@@ -535,6 +540,89 @@ static bool fsr4_412_variant_assets_exist(FfxFsr4ModelVariant variant,
            fsr4_asset_exists(assets.initializer);
 }
 
+static bool fsr4_v07_assets_exist(FfxFsr4ModelPreset preset)
+{
+    FfxFsr4V07AssetSet assets;
+    if (!ffxFsr4V07BuildAssetSet(preset,
+                                 qvk.extent_unscaled.width ? qvk.extent_unscaled.width : 1920u,
+                                 qvk.extent_unscaled.height ? qvk.extent_unscaled.height : 1080u,
+                                 &assets))
+        return false;
+    return fsr4_asset_exists(assets.pre) &&
+           fsr4_asset_exists(assets.post) &&
+           fsr4_asset_exists(assets.rcas) &&
+           fsr4_asset_exists(assets.spdAutoExposure) &&
+           fsr4_asset_exists(assets.initializer) &&
+           fsr4_asset_exists(assets.prePassWeights);
+}
+
+static bool upscaler_asset_exists(const char *vfs_path, const char *disk_path)
+{
+    byte *data = NULL;
+    int len = FS_LoadFile(vfs_path, (void **)&data);
+    if (data) {
+        FS_FreeFile(data);
+        return len > 0;
+    }
+    if (len > 0)
+        return true;
+    FILE *fp = fopen(disk_path, "rb");
+    if (fp) {
+        fclose(fp);
+        return true;
+    }
+    return false;
+}
+
+#ifdef VKPT_FSR3
+static void upscaler_query_effective_caps(FfxVkGpuCapabilities *out)
+{
+    if (!out)
+        return;
+    memset(out, 0, sizeof(*out));
+    if (!qvk.physical_device)
+        return;
+    (void)ffxVkUnifiedSrQueryGpuCapabilities(qvk.physical_device, out);
+    out->supportsFp16 &= qvk.supports_fp16;
+    out->supportsInt8 &= qvk.supports_int8;
+    out->supportsDot4 &= qvk.supports_dot4;
+    out->supportsComputeDerivatives &= qvk.supports_compute_derivatives;
+    out->supportsWmma &= qvk.supports_cooperative_matrix;
+    out->supportsShaderFloat8 &= qvk.supports_shader_float8;
+    out->supportsShaderFloat8CoopMat &= qvk.supports_shader_float8_coopmat;
+    out->supportsCoopMat2Conversions &= qvk.supports_coopmat2_conversions;
+    out->supportsVariablePointers &= qvk.supports_variable_pointers;
+    out->supportsVulkanMemoryModel &= qvk.supports_vulkan_memory_model;
+}
+
+static void upscaler_probe_installed_assets(FfxVkInstalledAssets *out,
+                                            FfxFsr4ModelPreset preset)
+{
+    if (!out)
+        return;
+    memset(out, 0, sizeof(*out));
+    out->hasFsr4412Fp8 = fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_FP8, preset);
+    out->hasFsr4412Rdna3 = fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_RDNA3_INT8, preset);
+    out->hasFsr4412Navi2 = fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_NAVI2_INT8, preset);
+    out->hasFsr4412Lite = fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_LITE_INT8, preset);
+    out->hasFsr4V07 = fsr4_v07_assets_exist(preset);
+    out->hasXessDp4aModel =
+        upscaler_asset_exists("xess/xess-quality-1.xessvk", "baseq2/xess/xess-quality-1.xessvk") ||
+        upscaler_asset_exists("xess/xess-quality-1.xessvk", "build/xess-audit/xess-quality-1.xessvk");
+    out->hasDlssSrModel =
+        upscaler_asset_exists("dlss_models/dlss_k.bin", "baseq2/dlss_models/dlss_k.bin");
+    out->hasFsr315Shaders = fsr3_315_context_ok;
+}
+#endif
+
+static int xess_requested_variant_value(void)
+{
+    return cvar_flt_xess_variant
+        ? ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_XESS_VARIANT,
+                                      cvar_flt_xess_variant->string)
+        : 0;
+}
+
 static FfxFsr4ModelVariant fsr4_requested_variant(const char *model)
 {
     const char *req = (cvar_flt_fsr4_variant && cvar_flt_fsr4_variant->string[0])
@@ -543,29 +631,85 @@ static FfxFsr4ModelVariant fsr4_requested_variant(const char *model)
     FfxFsr4ModelPreset preset = FFX_FSR4_MODEL_PRESET_PERFORMANCE;
     (void)fsr4_parse_preset(model, &preset);
 
-    if (!Q_stricmp(req, "412_i8_2") || !Q_stricmp(req, "i8_2") ||
-        !Q_stricmp(req, "navi2") || !Q_stricmp(req, "rdna2") || !strcmp(req, "1"))
-        return FFX_FSR4_VARIANT_412_NAVI2_INT8;
-    if (!Q_stricmp(req, "412_lite_i8") || !Q_stricmp(req, "lite_i8") ||
-        !Q_stricmp(req, "lite") || !strcmp(req, "2"))
-        return FFX_FSR4_VARIANT_412_LITE_INT8;
-    if (!Q_stricmp(req, "412_i8") || !Q_stricmp(req, "rdna3") || !strcmp(req, "3"))
-        return FFX_FSR4_VARIANT_412_RDNA3_INT8;
-    if (!Q_stricmp(req, "v07_i8") || !Q_stricmp(req, "v07") || !strcmp(req, "4"))
-        return FFX_FSR4_VARIANT_V07_INT8;
+    int explicit_val = 0;
+    if (!Q_stricmp(req, "412_fp8") || !Q_stricmp(req, "fp8") ||
+        !Q_stricmp(req, "rdna4") || !strcmp(req, "5")) {
+        explicit_val = 5;
+    } else if (!Q_stricmp(req, "412_i8_2") || !Q_stricmp(req, "i8_2") ||
+               !Q_stricmp(req, "navi2") || !Q_stricmp(req, "rdna2") || !strcmp(req, "1")) {
+        explicit_val = 1;
+    } else if (!Q_stricmp(req, "412_lite_i8") || !Q_stricmp(req, "lite_i8") ||
+               !Q_stricmp(req, "lite") || !strcmp(req, "2")) {
+        explicit_val = 2;
+    } else if (!Q_stricmp(req, "412_i8") || !Q_stricmp(req, "rdna3") || !strcmp(req, "3")) {
+        explicit_val = 3;
+    } else if (!Q_stricmp(req, "v07_i8") || !Q_stricmp(req, "v07") || !strcmp(req, "4")) {
+        explicit_val = 4;
+    }
 
-    /* "auto": prefer official FSR 4.1.2 RDNA2 INT8/DP4a (runs on RDNA2, RDNA3,
-     * and any Vulkan 1.3 DP4a+FP16 GPU without needing shaderInt8 or
-     * computeDerivativeGroupLinear), then Lite, then RDNA3, then v07. */
-    if (fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_NAVI2_INT8, preset))
+#ifdef VKPT_FSR3
+    FfxVkGpuCapabilities caps;
+    FfxVkInstalledAssets assets;
+    upscaler_query_effective_caps(&caps);
+    upscaler_probe_installed_assets(&assets, preset);
+
+    if (explicit_val != 0) {
+        FfxFsr4ModelVariant requested_var = FFX_FSR4_VARIANT_412_NAVI2_INT8;
+        switch (explicit_val) {
+        case 5: requested_var = FFX_FSR4_VARIANT_412_FP8; break;
+        case 3: requested_var = FFX_FSR4_VARIANT_412_RDNA3_INT8; break;
+        case 2: requested_var = FFX_FSR4_VARIANT_412_LITE_INT8; break;
+        case 4: requested_var = FFX_FSR4_VARIANT_V07_INT8; break;
+        default: requested_var = FFX_FSR4_VARIANT_412_NAVI2_INT8; break;
+        }
+        const char *missing_reason = NULL;
+        if (ffxVkUnifiedSrCheckFsr4VariantSupport(&caps, requested_var, &assets, &missing_reason))
+            return requested_var;
+
+        static char last_warn_req[32] = "";
+        if (strcmp(last_warn_req, req) != 0) {
+            Q_strlcpy(last_warn_req, req, sizeof(last_warn_req));
+            Com_WPrintf("FSR4: requested variant '%s' unavailable (%s); auto-selecting best variant.\n",
+                        req, missing_reason ? missing_reason : "unsupported");
+        }
+    }
+
+    return ffxVkUnifiedSrSelectBestFsr4Variant(&caps, &assets, NULL);
+#else
+    if (explicit_val == 5 && qvk.supports_shader_float8_coopmat &&
+        qvk.supports_coopmat2_conversions && qvk.supports_variable_pointers &&
+        qvk.supports_vulkan_memory_model &&
+        fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_FP8, preset))
+        return FFX_FSR4_VARIANT_412_FP8;
+    if (explicit_val == 1 && fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_NAVI2_INT8, preset))
         return FFX_FSR4_VARIANT_412_NAVI2_INT8;
-    if (qvk.supports_compute_derivatives &&
+    if (explicit_val == 2 && qvk.supports_compute_derivatives &&
         fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_LITE_INT8, preset))
         return FFX_FSR4_VARIANT_412_LITE_INT8;
+    if (explicit_val == 3 && qvk.supports_int8 && qvk.supports_compute_derivatives &&
+        fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_RDNA3_INT8, preset))
+        return FFX_FSR4_VARIANT_412_RDNA3_INT8;
+    if (explicit_val == 4 && fsr4_v07_assets_exist(preset))
+        return FFX_FSR4_VARIANT_V07_INT8;
+
+    if (qvk.supports_cooperative_matrix && qvk.supports_shader_float8_coopmat &&
+        qvk.supports_coopmat2_conversions && qvk.supports_variable_pointers &&
+        qvk.supports_vulkan_memory_model &&
+        fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_FP8, preset))
+        return FFX_FSR4_VARIANT_412_FP8;
+    if (qvk.supports_cooperative_matrix && qvk.supports_int8 && qvk.supports_compute_derivatives &&
+        fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_RDNA3_INT8, preset))
+        return FFX_FSR4_VARIANT_412_RDNA3_INT8;
+    if (fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_NAVI2_INT8, preset))
+        return FFX_FSR4_VARIANT_412_NAVI2_INT8;
     if (qvk.supports_int8 && qvk.supports_compute_derivatives &&
         fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_RDNA3_INT8, preset))
         return FFX_FSR4_VARIANT_412_RDNA3_INT8;
+    if (qvk.supports_compute_derivatives &&
+        fsr4_412_variant_assets_exist(FFX_FSR4_VARIANT_412_LITE_INT8, preset))
+        return FFX_FSR4_VARIANT_412_LITE_INT8;
     return FFX_FSR4_VARIANT_V07_INT8;
+#endif
 }
 
 static void free_blobs(FfxFsr4VkShaderBlob *blobs, uint32_t count)
@@ -783,11 +927,13 @@ static VkResult fsr4_create_backend_for_tier(const char *tier,
         Q_strlcpy(fsr4_shader_model, model, sizeof(fsr4_shader_model));
         fsr4_unavailable_reason[0] = '\0';
         if (cvar_flt_fsr4_official_provider_reason) {
-            Cvar_SetByVar(cvar_flt_fsr4_official_provider_reason,
-                variant != FFX_FSR4_VARIANT_V07_INT8
-                    ? "active: FSR 4.1.2 (2.4.0.4370) extracted INT8/DP4a Vulkan model"
-                    : "source-v07 active (FSR 4.1.2 extracted assets not selected)",
-                FROM_CODE);
+            const char *msg =
+                (variant == FFX_FSR4_VARIANT_412_FP8)
+                    ? "active: FSR 4.1.2 (2.4.0.4370) extracted FP8 WMMA Vulkan model"
+                    : (variant != FFX_FSR4_VARIANT_V07_INT8
+                        ? "active: FSR 4.1.2 (2.4.0.4370) extracted INT8/DP4a Vulkan model"
+                        : "source-v07 active (FSR 4.1.2 extracted assets not selected)");
+            Cvar_SetByVar(cvar_flt_fsr4_official_provider_reason, msg, FROM_CODE);
         }
         Com_Printf("FSR4: %s Vulkan backend ready (%s, "
                    "%s tier; %u shader passes, %.1f KiB SPIR-V; "
@@ -1765,14 +1911,65 @@ static void publish_scaler_availability(void)
             (reasons[i] ? reasons[i] : "Unavailable: renderer context or model assets are not ready");
 #ifdef VKPT_FSR3
         if (i == FFX_VK_SCALER_INTEL_XESS && (ready & (1u << i))) {
-            reason = (xess_recovered_ok && xess_recovered_context)
-                ? "Recovered XeSS 2.0.2 Quality INT8/DP4a U-Net active (14 passes; spatial fallback outside Quality 540p/720p/1080p)."
-                : "Spatial prototype fallback active (recovered XeSS 2.0.2 Quality INT8/DP4a U-Net requires Quality @ 540p/720p/1080p).";
+            if (xess_requested_variant_value() == 3) {
+                reason = "Spatial prototype active (forced by flt_xess_variant spatial).";
+            } else {
+                reason = (xess_recovered_ok && xess_recovered_context)
+                    ? "Recovered XeSS 2.0.2 Quality INT8/DP4a U-Net active (14 passes; spatial fallback outside Quality 540p/720p/1080p)."
+                    : "Spatial prototype fallback active (recovered XeSS 2.0.2 Quality INT8/DP4a U-Net requires Quality @ 540p/720p/1080p).";
+            }
         }
 #endif
         char name[128];
         Q_snprintf(name, sizeof(name), "flt_scaler_%s_reason", model->key);
         Cvar_SetByVar(Cvar_Get(name, "", CVAR_ROM), reason, FROM_CODE);
+    }
+
+#ifdef VKPT_FSR3
+    {
+        FfxVkGpuCapabilities caps;
+        FfxVkInstalledAssets assets;
+        FfxVkChoiceAvailability fsr4_avail, xess_avail, dlss_avail;
+        FfxFsr4ModelPreset preset = FFX_FSR4_MODEL_PRESET_PERFORMANCE;
+        (void)fsr4_parse_preset(fsr4_requested_model(), &preset);
+        upscaler_query_effective_caps(&caps);
+        upscaler_probe_installed_assets(&assets, preset);
+        ffxVkUnifiedSrEvaluateFsr4Variants(&caps, &assets, &fsr4_avail);
+        ffxVkUnifiedSrEvaluateXessVariants(&caps, &assets, &xess_avail);
+        ffxVkUnifiedSrEvaluateDlssBackends(&caps, &dlss_avail);
+
+        Cvar_SetInteger(Cvar_Get("flt_scaler_fsr4_variants_available", "0", CVAR_ROM),
+                        (int)fsr4_avail.enabledChoiceMask, FROM_CODE);
+        Cvar_SetByVar(Cvar_Get("flt_scaler_fsr4_variants_missing", "", CVAR_ROM),
+                      fsr4_avail.missingSummary, FROM_CODE);
+        Cvar_SetInteger(Cvar_Get("flt_scaler_xess_variants_available", "0", CVAR_ROM),
+                        (int)xess_avail.enabledChoiceMask, FROM_CODE);
+        Cvar_SetByVar(Cvar_Get("flt_scaler_xess_variants_missing", "", CVAR_ROM),
+                      xess_avail.missingSummary, FROM_CODE);
+        Cvar_SetInteger(Cvar_Get("flt_scaler_dlss_backends_available", "0", CVAR_ROM),
+                        (int)dlss_avail.enabledChoiceMask, FROM_CODE);
+        Cvar_SetByVar(Cvar_Get("flt_scaler_dlss_backends_missing", "", CVAR_ROM),
+                      dlss_avail.missingSummary, FROM_CODE);
+    }
+#endif
+    {
+        char unavail_summary[512] = "";
+        size_t pos = 0;
+        for (int i = 1; i < FFX_VK_SCALER_COUNT; ++i) {
+            if (ready & (1u << i))
+                continue;
+            const FfxVkScalerModel *m = ffxVkScalerModel(i);
+            const char *r = reasons[i] ? reasons[i] : "unavailable";
+            if (!m)
+                continue;
+            int n = Q_snprintf(unavail_summary + pos, sizeof(unavail_summary) - pos,
+                               "%s%s: %s", pos ? "; " : "", m->label, r);
+            if (n < 0 || (size_t)n >= sizeof(unavail_summary) - pos)
+                break;
+            pos += (size_t)n;
+        }
+        Cvar_SetByVar(Cvar_Get("flt_scaler_unavailable_summary", "", CVAR_ROM),
+                      unavail_summary, FROM_CODE);
     }
 }
 
@@ -1845,7 +2042,8 @@ static bool resolve_upscaler(int *active, const char **reason)
             return false;
         }
         *active = FFX_VK_SCALER_INTEL_XESS;
-        if (xess_recovered_ok && xess_recovered_context &&
+        if (xess_requested_variant_value() != 3 &&
+            xess_recovered_ok && xess_recovered_context &&
             qvk.extent_unscaled.width == xess_recovered_extent.outputWidth &&
             qvk.extent_unscaled.height == xess_recovered_extent.outputHeight &&
             qvk.extent_render.width >= xess_recovered_extent.inputWidth &&
@@ -1893,9 +2091,11 @@ static bool resolve_upscaler(int *active, const char **reason)
                     (void)fsr4_recreate_context();
                 }
                 if (slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4 && fsr4_is_enabled()) {
-                    *reason = fsr4_active_variant != FFX_FSR4_VARIANT_V07_INT8
-                        ? "Unified Super Resolution (Auto -> FSR 4.1.2 INT8/DP4a) active"
-                        : "Unified Super Resolution (Auto -> FSR4 v07 INT8/DOT4) active";
+                    *reason = (fsr4_active_variant == FFX_FSR4_VARIANT_412_FP8)
+                        ? "Unified Super Resolution (Auto -> FSR 4.1.2 FP8 WMMA) active"
+                        : (fsr4_active_variant != FFX_FSR4_VARIANT_V07_INT8
+                            ? "Unified Super Resolution (Auto -> FSR 4.1.2 INT8/DP4a) active"
+                            : "Unified Super Resolution (Auto -> FSR4 v07 INT8/DOT4) active");
                 } else if (slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR3 ||
                            slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4) {
                     *reason = "Unified Super Resolution (Auto -> FSR3 3.1.4 native Vulkan) active";
@@ -2324,6 +2524,10 @@ void vkpt_upscaler_init_cvars(void)
         "flt_fsr4_variant", "auto", CVAR_ARCHIVE);
     cvar_flt_dlss_preset = Cvar_Get(
         "flt_dlss_preset", "auto", CVAR_ARCHIVE);
+    cvar_flt_xess_variant = Cvar_Get(
+        "flt_xess_variant", "auto", CVAR_ARCHIVE);
+    cvar_flt_dlss_backend = Cvar_Get(
+        "flt_dlss_backend", "auto", CVAR_ARCHIVE);
     /* 0 = off, 1 = analytical FSR3 Frame Interpolation.  It remains gated by
      * the explicit presenter prerequisites; selecting it never replaces the
      * normal present path until that presenter has acquired two images. */
@@ -2405,6 +2609,30 @@ void vkpt_upscaler_init_cvars(void)
                 cvar_flt_fsr_quality->string));
         if (canon_quality && Q_stricmp(cvar_flt_fsr_quality->string, canon_quality) != 0)
             Cvar_SetByVar(cvar_flt_fsr_quality, canon_quality, FROM_CODE);
+        const char *canon_variant = ffxVkScalerOptionValueToKey(
+            FFX_VK_SCALER_OPTION_VARIANT,
+            ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT,
+                cvar_flt_fsr4_variant->string));
+        if (canon_variant && Q_stricmp(cvar_flt_fsr4_variant->string, canon_variant) != 0)
+            Cvar_SetByVar(cvar_flt_fsr4_variant, canon_variant, FROM_CODE);
+        const char *canon_dlss_preset = ffxVkScalerOptionValueToKey(
+            FFX_VK_SCALER_OPTION_DLSS_PRESET,
+            ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_PRESET,
+                cvar_flt_dlss_preset->string));
+        if (canon_dlss_preset && Q_stricmp(cvar_flt_dlss_preset->string, canon_dlss_preset) != 0)
+            Cvar_SetByVar(cvar_flt_dlss_preset, canon_dlss_preset, FROM_CODE);
+        const char *canon_xess_variant = ffxVkScalerOptionValueToKey(
+            FFX_VK_SCALER_OPTION_XESS_VARIANT,
+            ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_XESS_VARIANT,
+                cvar_flt_xess_variant->string));
+        if (canon_xess_variant && Q_stricmp(cvar_flt_xess_variant->string, canon_xess_variant) != 0)
+            Cvar_SetByVar(cvar_flt_xess_variant, canon_xess_variant, FROM_CODE);
+        const char *canon_dlss_backend = ffxVkScalerOptionValueToKey(
+            FFX_VK_SCALER_OPTION_DLSS_BACKEND,
+            ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_BACKEND,
+                cvar_flt_dlss_backend->string));
+        if (canon_dlss_backend && Q_stricmp(cvar_flt_dlss_backend->string, canon_dlss_backend) != 0)
+            Cvar_SetByVar(cvar_flt_dlss_backend, canon_dlss_backend, FROM_CODE);
     }
     if (ffxVkScalerKeyToId(cvar_flt_upscaler->string) == FFX_VK_SCALER_OFF &&
         cvar_flt_fsr_enable->integer != 0) {
@@ -3690,7 +3918,8 @@ static VkResult xess_dispatch(VkCommandBuffer cmd_buf)
         );
     }
 
-    if (xess_recovered_ok && xess_recovered_context &&
+    if (xess_requested_variant_value() != 3 &&
+        xess_recovered_ok && xess_recovered_context &&
         frame->display_size.width == xess_recovered_extent.outputWidth &&
         frame->display_size.height == xess_recovered_extent.outputHeight &&
         frame->render_size.width >= xess_recovered_extent.inputWidth &&
@@ -3949,6 +4178,25 @@ static VkResult unified_slot_dispatch(VkCommandBuffer cmd_buf, int provider)
         if (preset_idx > 0 &&
             preset_idx < (int)(sizeof(dlss_preset_models) / sizeof(dlss_preset_models[0]))) {
             dispatch.dlssModelOverride = dlss_preset_models[preset_idx];
+        }
+        const int backend_val = cvar_flt_dlss_backend
+            ? ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_BACKEND,
+                                          cvar_flt_dlss_backend->string)
+            : 0;
+        if (backend_val > 0) {
+            FfxVkGpuCapabilities caps;
+            FfxVkChoiceAvailability dlss_avail;
+            upscaler_query_effective_caps(&caps);
+            ffxVkUnifiedSrEvaluateDlssBackends(&caps, &dlss_avail);
+            if ((dlss_avail.enabledChoiceMask & (1u << (unsigned)backend_val)) != 0u) {
+                switch (backend_val) {
+                case 1: dispatch.dlssArchOverride = FFX_VK_DLSS_ARCH_NVIDIA_TENSOR; break;
+                case 2: dispatch.dlssArchOverride = caps.supportsShaderFloat8CoopMat
+                            ? FFX_VK_DLSS_ARCH_RDNA4 : FFX_VK_DLSS_ARCH_RDNA3; break;
+                case 3: dispatch.dlssArchOverride = FFX_VK_DLSS_ARCH_GENERIC_VULKAN; break;
+                default: break;
+                }
+            }
         }
     }
 
