@@ -246,6 +246,7 @@ typedef struct menuSpinControl_s {
 
     int         mask;
     bool        negate;
+    uint32_t    enabledMask; /* 0 = all items enabled; bit i = index i enabled */
 } menuSpinControl_t;
 
 typedef struct menuAction_s {

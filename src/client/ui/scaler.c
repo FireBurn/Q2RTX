@@ -8,7 +8,152 @@
 
 static cvar_t *model_cvar;
 static cvar_t *available_models;
+static cvar_t *unavailable_line_cvar;
 static cvar_t *settings[FFX_VK_SCALER_COUNT][FFX_VK_SCALER_OPTION_COUNT];
+
+enum {
+    SCALER_ITEM_SELECTOR = -1,
+    SCALER_ITEM_CONTROLLER = -2,
+    SCALER_ITEM_UNAVAILABLE = -3,
+    NR_ITEM_SELECTOR = -10,
+    NR_ITEM_UNAVAILABLE = -11,
+};
+
+static int mask_popcount(uint32_t mask)
+{
+    int count = 0;
+    while (mask) {
+        count += (int)(mask & 1u);
+        mask >>= 1;
+    }
+    return count;
+}
+
+static bool option_visible(menuCommon_t *item);
+
+static void sync_spin_choice_mask(menuSpinControl_t *s, uint32_t mask,
+                                  const char *fallback_val, bool gray_single_concrete)
+{
+    if (!s || s->numItems <= 0)
+        return;
+    s->enabledMask = mask;
+    if (mask != 0u) {
+        const uint32_t check_mask = gray_single_concrete ? (mask & ~1u) : mask;
+        if (mask_popcount(check_mask) <= 1)
+            s->generic.flags |= QMF_GRAYED;
+        else
+            s->generic.flags &= ~QMF_GRAYED;
+
+        int cur = -1;
+        if (s->cvar) {
+            for (int i = 0; i < s->numItems; ++i) {
+                if (s->itemvalues[i] && !Q_stricmp(s->itemvalues[i], s->cvar->string)) {
+                    cur = i;
+                    break;
+                }
+            }
+        }
+        if (cur < 0 || cur >= 32 || (mask & (1u << (unsigned)cur)) == 0u) {
+            int fallback_idx = 0;
+            if (fallback_val) {
+                for (int i = 0; i < s->numItems; ++i) {
+                    if (s->itemvalues[i] && !Q_stricmp(s->itemvalues[i], fallback_val) &&
+                        i < 32 && (mask & (1u << (unsigned)i)) != 0u) {
+                        fallback_idx = i;
+                        break;
+                    }
+                }
+            }
+            if (fallback_idx >= 32 || (mask & (1u << (unsigned)fallback_idx)) == 0u) {
+                for (int i = 0; i < s->numItems && i < 32; ++i) {
+                    if (mask & (1u << (unsigned)i)) {
+                        fallback_idx = i;
+                        break;
+                    }
+                }
+            }
+            if (fallback_idx >= 0 && fallback_idx < s->numItems) {
+                s->curvalue = fallback_idx;
+                if (s->cvar && s->itemvalues[fallback_idx] &&
+                    Q_stricmp(s->cvar->string, s->itemvalues[fallback_idx]) != 0)
+                    Cvar_SetByVar(s->cvar, s->itemvalues[fallback_idx], FROM_CODE);
+            }
+        } else {
+            s->curvalue = cur;
+        }
+    } else {
+        s->generic.flags &= ~QMF_GRAYED;
+    }
+}
+
+static void sync_scaler_capability_ui(menuFrameWork_t *menu)
+{
+    if (!menu || !menu->nitems)
+        return;
+
+    const unsigned ready = available_models ? (unsigned)available_models->integer : 0u;
+    if (ready != 0u && menu->items[0]) {
+        menuSpinControl_t *selector = (menuSpinControl_t *)menu->items[0];
+        uint32_t selector_mask = 0u;
+        for (int i = 0; i < FFX_VK_SCALER_COUNT && i < 32; ++i) {
+            const FfxVkScalerModel *m = ffxVkScalerModelByDisplayOrder(i);
+            if (m && (ready & (1u << (unsigned)m->id)) != 0u)
+                selector_mask |= (1u << (unsigned)i);
+        }
+        if (selector_mask != 0u)
+            sync_spin_choice_mask(selector, selector_mask, "off", false);
+    }
+
+    for (int i = 0; i < menu->nitems; ++i) {
+        menuCommon_t *item = menu->items[i];
+        if (!item || item->visible != option_visible || item->id < 0)
+            continue;
+        int opt = item->id % FFX_VK_SCALER_OPTION_COUNT;
+        const char *cvar_name = NULL;
+        if (opt == FFX_VK_SCALER_OPTION_VARIANT)
+            cvar_name = "flt_scaler_fsr4_variants_available";
+        else if (opt == FFX_VK_SCALER_OPTION_XESS_VARIANT)
+            cvar_name = "flt_scaler_xess_variants_available";
+        else if (opt == FFX_VK_SCALER_OPTION_DLSS_BACKEND)
+            cvar_name = "flt_scaler_dlss_backends_available";
+        if (!cvar_name)
+            continue;
+        cvar_t *avail = Cvar_FindVar(cvar_name);
+        if (avail && avail->integer != 0)
+            sync_spin_choice_mask((menuSpinControl_t *)item, (uint32_t)avail->integer, "auto", true);
+    }
+
+    if (unavailable_line_cvar) {
+        const int model = (int)ffxVkScalerKeyToId(model_cvar ? model_cvar->string : "");
+        const char *text = "";
+        if (model == FFX_VK_SCALER_FSR4_NEURAL) {
+            cvar_t *v = Cvar_FindVar("flt_scaler_fsr4_variants_missing");
+            if (v && v->string[0])
+                text = v->string;
+        } else if (model == FFX_VK_SCALER_INTEL_XESS) {
+            cvar_t *v = Cvar_FindVar("flt_scaler_xess_variants_missing");
+            if (v && v->string[0])
+                text = v->string;
+        } else if (model == FFX_VK_SCALER_NVIDIA_DLSS) {
+            cvar_t *v = Cvar_FindVar("flt_scaler_dlss_backends_missing");
+            if (v && v->string[0])
+                text = v->string;
+        }
+        if (!text[0]) {
+            cvar_t *v = Cvar_FindVar("flt_scaler_unavailable_summary");
+            if (v && v->string[0])
+                text = v->string;
+        }
+        if (strcmp(unavailable_line_cvar->string, text) != 0)
+            Cvar_SetByVar(unavailable_line_cvar, text, FROM_CODE);
+    }
+}
+
+static bool unavailable_visible(menuCommon_t *item)
+{
+    (void)item;
+    return unavailable_line_cvar && unavailable_line_cvar->string[0] != '\0';
+}
 
 static void update_description(menuFrameWork_t *menu)
 {
@@ -51,6 +196,8 @@ static const char *binding(int model, int option)
     case FFX_VK_SCALER_OPTION_DYNAMIC_RESOLUTION: return "flt_fsr4_dynamic_resolution";
     case FFX_VK_SCALER_OPTION_VARIANT: return "flt_fsr4_variant";
     case FFX_VK_SCALER_OPTION_DLSS_PRESET: return "flt_dlss_preset";
+    case FFX_VK_SCALER_OPTION_XESS_VARIANT: return "flt_xess_variant";
+    case FFX_VK_SCALER_OPTION_DLSS_BACKEND: return "flt_dlss_backend";
     default: return NULL;
     }
 }
@@ -99,6 +246,8 @@ static void add_catalog_option_widget(
 
 static bool option_visible(menuCommon_t *item)
 {
+    if (item->id < 0)
+        return false;
     int model = item->id / FFX_VK_SCALER_OPTION_COUNT;
     int option = item->id % FFX_VK_SCALER_OPTION_COUNT;
     float values[FFX_VK_SCALER_OPTION_COUNT] = { 0 };
@@ -194,6 +343,7 @@ static bool scaler_push(menuFrameWork_t *menu)
             }
         }
     }
+    sync_scaler_capability_ui(menu);
     update_description(menu);
     return Menu_Push(menu);
 }
@@ -201,6 +351,7 @@ static bool scaler_push(menuFrameWork_t *menu)
 static menuSound_t settings_changed(menuCommon_t *item)
 {
     scaler_pop(item->parent);
+    sync_scaler_capability_ui(item->parent);
     Menu_Init(item->parent);
     return QMS_SILENT;
 }
@@ -208,6 +359,7 @@ static menuSound_t settings_changed(menuCommon_t *item)
 static void scaler_draw(menuFrameWork_t *menu)
 {
     /* A renderer rebuild can change readiness while this page is open. */
+    sync_scaler_capability_ui(menu);
     for (int i = 0; i < menu->nitems; ++i) {
         menuCommon_t *item = menu->items[i];
         if (item->visible && item->visible(item) == !!(item->flags & QMF_HIDDEN)) {
@@ -230,6 +382,8 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
     menuSpinControl_t *selector = UI_Mallocz(sizeof(*selector));
     model_cvar = Cvar_Get("flt_upscaler", "off", CVAR_ARCHIVE);
     available_models = Cvar_WeakGet("flt_scaler_available");
+    unavailable_line_cvar = Cvar_Get("ui_scaler_unavailable_line", "", CVAR_ROM | CVAR_NOARCHIVE);
+    selector->generic.id = SCALER_ITEM_SELECTOR;
     selector->generic.type = MTYPE_PAIRS;
     selector->generic.name = UI_CopyString("model");
     selector->generic.status = UI_CopyString("Choose an upscaler model. Supports AMD FSR 3.1.6 / FSR 4.1.2 (RDNA2 INT8), Intel XeSS 2.0.2/3.0, NVIDIA DLSS 4.5 / d4r (Models K/M/L), Qualcomm SGSR 2, and NVIDIA NIS v1.0.3.");
@@ -272,6 +426,7 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
         }
     }
     menuAction_t *controller = UI_Mallocz(sizeof(*controller));
+    controller->generic.id = SCALER_ITEM_CONTROLLER;
     controller->generic.type = MTYPE_ACTION;
     controller->generic.name = UI_CopyString("dynamic resolution controller...");
     controller->generic.status = UI_CopyString("Configure the engine's dynamic-resolution timing and scale bounds.");
@@ -279,6 +434,18 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
     controller->generic.visible = controller_visible;
     controller->generic.activate = open_controller;
     Menu_AddItem(menu, controller);
+
+    menuStatic_t *unavailable = UI_Mallocz(sizeof(*unavailable));
+    unavailable->generic.id = SCALER_ITEM_UNAVAILABLE;
+    unavailable->generic.type = MTYPE_STATIC;
+    unavailable->generic.flags = QMF_GRAYED;
+    unavailable->generic.name = UI_CopyString("unavailable");
+    unavailable->generic.status = UI_CopyString("Models or variants skipped because this GPU lacks required Vulkan features or model files.");
+    unavailable->generic.visible = unavailable_visible;
+    unavailable->cvar = unavailable_line_cvar;
+    unavailable->maxChars = 52;
+    Menu_AddItem(menu, unavailable);
+
     menu->push = scaler_push;
     menu->pop = scaler_pop;
     menu->draw = scaler_draw;
@@ -288,6 +455,8 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
 
 static cvar_t *nr_mode_cvar;
 static cvar_t *nr_available_cvar;
+static cvar_t *nr_tiers_available_cvar;
+static cvar_t *nr_unavailable_cvar;
 static cvar_t *nr_option_cvars[FFX_VK_NR_OPTION_COUNT];
 
 static const char *nr_binding(int option)
@@ -297,7 +466,44 @@ static const char *nr_binding(int option)
     case FFX_VK_NR_OPTION_INTENSITY: return "flt_dlss_nr_intensity";
     case FFX_VK_NR_OPTION_STYLE: return "flt_dlss_nr_style";
     case FFX_VK_NR_OPTION_TEMPORAL: return "flt_dlss_nr_temporal";
+    case FFX_VK_NR_OPTION_TIER: return "flt_dlss_nr_tier";
     default: return NULL;
+    }
+}
+
+static bool nr_option_visible(menuCommon_t *item);
+
+static bool nr_unavailable_visible(menuCommon_t *item)
+{
+    (void)item;
+    return nr_unavailable_cvar && nr_unavailable_cvar->string[0] != '\0';
+}
+
+static void sync_nr_capability_ui(menuFrameWork_t *menu)
+{
+    if (!menu || !menu->nitems)
+        return;
+    const unsigned ready = nr_available_cvar ? (unsigned)nr_available_cvar->integer : 0u;
+    if (ready != 0u && menu->items[0]) {
+        uint32_t mode_mask = 0u;
+        for (int i = 0; i < FFX_VK_NR_COUNT && i < 32; ++i) {
+            const FfxVkNeuralRenderMode *m = ffxVkNeuralRenderMode(i);
+            if (m && (ready & (1u << (unsigned)m->id)) != 0u)
+                mode_mask |= (1u << (unsigned)i);
+        }
+        if (mode_mask != 0u)
+            sync_spin_choice_mask((menuSpinControl_t *)menu->items[0], mode_mask, "off", false);
+    }
+
+    const uint32_t tier_mask = nr_tiers_available_cvar ? (uint32_t)nr_tiers_available_cvar->integer : 0u;
+    if (tier_mask != 0u) {
+        for (int i = 0; i < menu->nitems; ++i) {
+            menuCommon_t *item = menu->items[i];
+            if (item && item->visible == nr_option_visible && item->id == FFX_VK_NR_OPTION_TIER) {
+                sync_spin_choice_mask((menuSpinControl_t *)item, tier_mask, "auto", true);
+                break;
+            }
+        }
     }
 }
 
@@ -321,6 +527,8 @@ static void nr_update_description(menuFrameWork_t *menu)
 
 static bool nr_option_visible(menuCommon_t *item)
 {
+    if (item->id < 0)
+        return false;
     int mode = (int)ffxVkNeuralRenderKeyToMode(nr_mode_cvar->string);
     return ffxVkNeuralRenderOptionConfigurable(mode, item->id,
         (unsigned)nr_available_cvar->integer);
@@ -328,6 +536,7 @@ static bool nr_option_visible(menuCommon_t *item)
 
 static menuSound_t nr_changed(menuCommon_t *item)
 {
+    Menu_Pop(item->parent);
     int mode = (int)ffxVkNeuralRenderKeyToMode(nr_mode_cvar->string);
     const char *canon = ffxVkNeuralRenderModeToKey(mode);
     if (Q_stricmp(nr_mode_cvar->string, canon) != 0)
@@ -346,6 +555,7 @@ static menuSound_t nr_changed(menuCommon_t *item)
             Cvar_SetValue(v, o->defaultValue, FROM_MENU);
         }
     }
+    sync_nr_capability_ui(item->parent);
     nr_update_description(item->parent);
     Menu_Init(item->parent);
     return QMS_SILENT;
@@ -365,12 +575,14 @@ static bool nr_push(menuFrameWork_t *menu)
         if (key && Q_stricmp(style->string, key) != 0)
             Cvar_SetByVar(style, key, FROM_CODE);
     }
+    sync_nr_capability_ui(menu);
     nr_update_description(menu);
     return Menu_Push(menu);
 }
 
 static void nr_draw(menuFrameWork_t *menu)
 {
+    sync_nr_capability_ui(menu);
     for (int i = 0; i < menu->nitems; ++i) {
         menuCommon_t *item = menu->items[i];
         if (item->visible && item->visible(item) == !!(item->flags & QMF_HIDDEN)) {
@@ -390,8 +602,11 @@ void UI_AddNeuralRenderSettings(menuFrameWork_t *menu)
     }
     nr_mode_cvar = Cvar_Get("flt_dlss_nr", "off", CVAR_ARCHIVE);
     nr_available_cvar = Cvar_WeakGet("flt_dlss_nr_available");
+    nr_tiers_available_cvar = Cvar_WeakGet("flt_dlss_nr_tiers_available");
+    nr_unavailable_cvar = Cvar_WeakGet("flt_dlss_nr_unavailable_summary");
 
     menuSpinControl_t *selector = UI_Mallocz(sizeof(*selector));
+    selector->generic.id = NR_ITEM_SELECTOR;
     selector->generic.type = MTYPE_PAIRS;
     selector->generic.name = UI_CopyString("neural rendering");
     selector->generic.status = UI_CopyString("Post-tone-mapping DLSS 5 Neural Rendering (card-agnostic Wave32 Software MMA / CoopMat).");
@@ -420,6 +635,17 @@ void UI_AddNeuralRenderSettings(menuFrameWork_t *menu)
         add_catalog_option_widget(menu, o, nr_option_cvars[i], i,
             nr_option_visible, nr_changed);
     }
+
+    menuStatic_t *unavailable = UI_Mallocz(sizeof(*unavailable));
+    unavailable->generic.id = NR_ITEM_UNAVAILABLE;
+    unavailable->generic.type = MTYPE_STATIC;
+    unavailable->generic.flags = QMF_GRAYED;
+    unavailable->generic.name = UI_CopyString("unavailable");
+    unavailable->generic.status = UI_CopyString("DLSS 5 Neural Rendering models or compute tiers unavailable on this GPU.");
+    unavailable->generic.visible = nr_unavailable_visible;
+    unavailable->cvar = nr_unavailable_cvar;
+    unavailable->maxChars = 52;
+    Menu_AddItem(menu, unavailable);
 
     nr_update_description(menu);
     menu->push = nr_push;
