@@ -731,10 +731,7 @@ create_swapchain(void)
 	 * debug view replaces final presentation and suspends FG, so this must match
 	 * R_BeginFrame_RTX's policy or every debug frame recreates the swapchain. */
 #ifdef VKPT_UNIVERSAL_SCALERS
-	qvk.surf_framegen_fifo = cvar_flt_frame_generation &&
-		cvar_flt_frame_generation->integer != 0 &&
-		(!cvar_flt_temporal_debug_view ||
-		 cvar_flt_temporal_debug_view->integer == VKPT_TEMPORAL_DEBUG_OFF);
+	qvk.surf_framegen_fifo = vkpt_upscaler_frame_generation_is_requested();
 
 	UsVkFrameGenSyncPolicy sync_policy = (qvk.surf_vsync == 0)
 		? USVK_FRAMEGEN_SYNC_RELAXED_FIFO
@@ -4120,8 +4117,7 @@ R_BeginFrame_RTX(void)
 
 	const bool temporal_debug_requested = cvar_flt_temporal_debug_view &&
 		cvar_flt_temporal_debug_view->integer != VKPT_TEMPORAL_DEBUG_OFF;
-	const bool framegen_present_requested = cvar_flt_frame_generation &&
-		cvar_flt_frame_generation->integer != 0 && !temporal_debug_requested;
+	const bool framegen_present_requested = vkpt_upscaler_frame_generation_is_requested();
 	const bool framegen_pacing_changed = qvk.surf_framegen_fifo !=
 		framegen_present_requested;
 	if(!extents_equal(extent_screen_images, qvk.extent_screen_images) || (!!cvar_hdr->integer != qvk.surf_is_hdr) || (!!cvar_vsync->integer != qvk.surf_vsync) || framegen_pacing_changed)
@@ -4169,7 +4165,7 @@ R_BeginFrame_RTX(void)
 		_VK(vkQueueWaitIdle(qvk.queue_graphics));
 	}
 #endif
-	if (!cvar_flt_frame_generation || cvar_flt_frame_generation->integer == 0)
+	if (!framegen_present_requested && !temporal_debug_requested)
 		vkpt_upscaler_frame_generation_publish_status(false, "off");
 	else if (temporal_debug_requested)
 		vkpt_upscaler_frame_generation_publish_status(false,

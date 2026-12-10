@@ -795,4 +795,11 @@ IF(CONFIG_LINUX_PACKAGING_SUPPORT)
         DESTINATION share/quake2rtx/bin
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
         COMPONENT shareware)
+
+    IF(CONFIG_VKPT_UNIVERSAL_SCALERS)
+        INSTALL(DIRECTORY
+            "${CMAKE_BINARY_DIR}/extern/UniversalScalers-Vulkan/dlssnr_shaders/"
+            DESTINATION share/quake2rtx/baseq2/dlss_nr_shaders
+            COMPONENT shareware)
+    ENDIF()
 ENDIF()

@@ -362,8 +362,16 @@ VkResult vkpt_dlss_nr_destroy(void)
 
 void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
 {
-    const UsVkNrModeId want_mode_id = cvar_flt_dlss_nr
-        ? usvkNrGetModeByKey(cvar_flt_dlss_nr->string)
+    cvar_t *upscaler_cvar = Cvar_FindVar("flt_upscaler");
+    const bool dlss5_selected = upscaler_cvar &&
+        usvkScalerGetIdByKey(upscaler_cvar->string) == USVK_SCALER_DLSS5;
+    if (cvar_flt_dlss_nr) {
+        const char *want_str = dlss5_selected ? "auto" : "off";
+        if (Q_stricmp(cvar_flt_dlss_nr->string, want_str) != 0)
+            Cvar_SetByVar(cvar_flt_dlss_nr, want_str, FROM_CODE);
+    }
+    const UsVkNrModeId want_mode_id = dlss5_selected
+        ? USVK_NR_AUTO
         : USVK_NR_OFF;
     if (want_mode_id == USVK_NR_OFF) {
         if (dlss_nr_ctx) {
@@ -406,7 +414,8 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
     }
 
     const bool want_temporal =
-        (!cvar_flt_dlss_nr_temporal || cvar_flt_dlss_nr_temporal->integer != 0) &&
+        (!cvar_flt_dlss_nr_temporal ||
+         usvkNrOptionKeyToValue(USVK_NR_OPTION_TEMPORAL, cvar_flt_dlss_nr_temporal->string) != 0) &&
         qvk.images[VKPT_IMG_FLAT_MOTION] != VK_NULL_HANDLE &&
         qvk.images_views[VKPT_IMG_FLAT_MOTION] != VK_NULL_HANDLE;
 

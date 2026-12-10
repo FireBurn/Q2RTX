@@ -73,8 +73,7 @@ def verify(menu_path: Path) -> None:
     expected = (
         "HDR options...",
         "image tuning...",
-        "upscaling and resolution...",
-        "frame generation...",
+        "upscaling and frame generation...",
         "ray tracing features...",
     )
     if tuple(line.split('"')[1] for line in navigation if line.startswith("action ")) != expected:
@@ -84,12 +83,9 @@ def verify(menu_path: Path) -> None:
         "image_tuning": ("fallback anti-aliasing",),
         "temporal_settings": (
             "scaler_settings",
-            "neural rendering (DLSS 5)...",
             "temporal diagnostics...",
         ),
-        "neural_rendering_settings": ("dlss_nr_settings",),
         "upscaler_tuning": ("model and settings...",),
-        "frame_generation_settings": ("frame generation", "multi-frame multiplier"),
         "resolution": ("fixed resolution scale",),
         "dynamic_resolution": ("dynamic resolution scaling", "target frames per second"),
         "ray_tracing_settings": ("global illumination", "GPU profiler"),
@@ -106,14 +102,10 @@ def verify(menu_path: Path) -> None:
     temporal = menu_block(menu, "temporal_settings")
     if temporal.count("scaler_settings") != 1:
         raise ValueError("model selector and options must come from the shared catalog")
-    if any("flt_fsr" in line or "flt_upscaler_quality" in line or '"temporal upscaler"' in line for line in temporal):
+    if any("flt_fsr" in line or "flt_upscaler_quality" in line or
+           "flt_frame_generation" in line or "flt_dlss_nr" in line or
+           '"temporal upscaler"' in line for line in temporal):
         raise ValueError("model options must not be duplicated in the menu script")
-
-    neural = menu_block(menu, "neural_rendering_settings")
-    if neural.count("dlss_nr_settings") != 1:
-        raise ValueError("DLSS 5 NR selector and options must come from the shared catalog")
-    if any("flt_dlss_nr_" in line and "flt_dlss_nr_reason" not in line for line in neural):
-        raise ValueError("DLSS 5 NR options must not be duplicated in the menu script")
 
     # Engine controls must carry a runtime condition, not merely explanatory
     # help text. The menu parser supports a single (non-nested) condition.

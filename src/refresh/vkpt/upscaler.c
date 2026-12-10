@@ -244,6 +244,18 @@ static UsVkScalerId requested_scaler(void)
         : USVK_SCALER_OFF;
 }
 
+static bool is_pre_tonemap_scaler(UsVkScalerId id)
+{
+    return id != USVK_SCALER_OFF && id != USVK_SCALER_DLSS5;
+}
+
+static bool frame_generation_cvar_enabled(void)
+{
+    return cvar_flt_frame_generation &&
+        usvkScalerOptionKeyToValue(USVK_OPTION_FRAME_GEN,
+                                   cvar_flt_frame_generation->string) != 0;
+}
+
 static UsVkQualityPreset requested_quality(void)
 {
     return cvar_flt_upscaler_quality
@@ -477,7 +489,7 @@ static bool upscaler_ensure_context(void)
 {
     const UpscalerConfigKey want = current_config_key();
 
-    if (want.scaler == USVK_SCALER_OFF) {
+    if (!is_pre_tonemap_scaler(want.scaler)) {
         if (upscaler_ctx)
             destroy_upscaler_context();
         upscaler_has_failed_key = false;
@@ -592,9 +604,20 @@ static bool upscaler_frame_is_eligible(void)
 static bool resolve_upscaler(UsVkScalerId *out_active, const char **out_reason)
 {
     const UsVkScalerId req = requested_scaler();
-    if (req == USVK_SCALER_OFF) {
-        if (out_active) *out_active = USVK_SCALER_OFF;
-        if (out_reason) *out_reason = "off";
+    if (!is_pre_tonemap_scaler(req)) {
+        if (upscaler_ctx)
+            destroy_upscaler_context();
+        upscaler_has_failed_key = false;
+        if (out_active) *out_active = req;
+        if (out_reason) {
+            if (req == USVK_SCALER_DLSS5) {
+                cvar_t *nr_reason = Cvar_FindVar("flt_dlss_nr_reason");
+                *out_reason = (nr_reason && nr_reason->string[0])
+                    ? nr_reason->string : "DLSS 5 Neural Rendering";
+            } else {
+                *out_reason = "off";
+            }
+        }
         return false;
     }
 
@@ -1061,7 +1084,7 @@ VkResult vkpt_upscaler_destroy_pipelines(void)
 bool vkpt_upscaler_is_requested(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
-    return requested_scaler() != USVK_SCALER_OFF;
+    return is_pre_tonemap_scaler(requested_scaler());
 #else
     return false;
 #endif
@@ -1084,7 +1107,7 @@ bool vkpt_upscaler_is_enabled(void)
 bool vkpt_upscaler_uses_unified_drs(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
-    return requested_scaler() != USVK_SCALER_OFF &&
+    return is_pre_tonemap_scaler(requested_scaler()) &&
            requested_quality() == USVK_QUALITY_CUSTOM;
 #else
     return false;
@@ -1098,7 +1121,7 @@ bool vkpt_upscaler_get_exact_render_extent(VkExtent2D display_extent, VkExtent2D
 #ifdef VKPT_UNIVERSAL_SCALERS
     const UsVkScalerId scaler = requested_scaler();
     const UsVkQualityPreset quality = requested_quality();
-    if (scaler == USVK_SCALER_OFF || quality == USVK_QUALITY_CUSTOM)
+    if (!is_pre_tonemap_scaler(scaler) || quality == USVK_QUALITY_CUSTOM)
         return false;
     UsVkExtent2D render_ext = { 0, 0 };
     if (usvkUpscalerGetExactRenderExtent(scaler, quality, 1.0f,
@@ -1116,7 +1139,7 @@ int vkpt_upscaler_requested_render_scale(void)
 #ifdef VKPT_UNIVERSAL_SCALERS
     const UsVkScalerId scaler = requested_scaler();
     const UsVkQualityPreset quality = requested_quality();
-    if (scaler == USVK_SCALER_OFF || quality == USVK_QUALITY_CUSTOM)
+    if (!is_pre_tonemap_scaler(scaler) || quality == USVK_QUALITY_CUSTOM)
         return 0;
     const float factor = usvkQualityPresetGetUpscaleFactor(quality);
     if (factor <= 1.0f)
@@ -1354,10 +1377,24 @@ void vkpt_upscaler_retire(uint32_t frame_slot)
 #endif
 }
 
+bool vkpt_upscaler_frame_generation_is_requested(void)
+{
+#ifdef VKPT_UNIVERSAL_SCALERS
+    if (!frame_generation_cvar_enabled())
+        return false;
+    if (cvar_flt_temporal_debug_view &&
+        cvar_flt_temporal_debug_view->integer != VKPT_TEMPORAL_DEBUG_OFF)
+        return false;
+    return requested_scaler() == USVK_SCALER_FSR3;
+#else
+    return false;
+#endif
+}
+
 bool vkpt_upscaler_frame_generation_is_ready(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
-    if (!cvar_flt_frame_generation || cvar_flt_frame_generation->integer == 0)
+    if (!frame_generation_cvar_enabled())
         return false;
     if (cvar_flt_temporal_debug_view &&
         cvar_flt_temporal_debug_view->integer != VKPT_TEMPORAL_DEBUG_OFF)
@@ -1365,9 +1402,7 @@ bool vkpt_upscaler_frame_generation_is_ready(void)
     UsVkScalerId active = USVK_SCALER_OFF;
     if (!resolve_upscaler(&active, NULL))
         return false;
-    if (active != USVK_SCALER_FSR3 && active != USVK_SCALER_FSR4 &&
-        active != USVK_SCALER_XESS && active != USVK_SCALER_DLSS &&
-        active != USVK_SCALER_SGSR2)
+    if (active != USVK_SCALER_FSR3)
         return false;
 
     return framegen_ctx_ok && framegen_ctx &&
@@ -1383,10 +1418,7 @@ bool vkpt_upscaler_frame_generation_is_ready(void)
 bool vkpt_upscaler_frame_generation_prepare_present(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
-    if (!cvar_flt_frame_generation || cvar_flt_frame_generation->integer == 0)
-        return false;
-    if (cvar_flt_temporal_debug_view &&
-        cvar_flt_temporal_debug_view->integer != VKPT_TEMPORAL_DEBUG_OFF)
+    if (!vkpt_upscaler_frame_generation_is_requested())
         return false;
     if (!frame_generation_rate_is_eligible()) {
         char reason[128];
