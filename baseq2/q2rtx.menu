@@ -242,12 +242,12 @@ begin frame_generation_settings
     title "Frame Generation"
     background #212F3CD0
     style --compact
-    pairs --status "Temporal Multi-Frame Generation (2x, 3x, or 4x). Generates paced intermediate frames using optical flow and motion vectors." \
+    pairs --status "Temporal Multi-Frame Generation (2x..6x). Generates paced intermediate frames using optical flow and motion vectors." \
         "frame generation" flt_frame_generation \
         "Off" 0 "Enabled" 1
-    pairs --status "Multi-frame interpolation multiplier: 2x (1 generated frame), 3x (2 generated frames), or 4x (3 generated frames)." \
+    pairs --status "Multi-frame interpolation multiplier: 2x (1 gen) up to 6x (5 gen, DLSS 4.5 / XeSS 3.0 cadence)." \
         "multi-frame multiplier" flt_frame_generation_multiplier \
-        "2x (1 gen)" 2 "3x (2 gen)" 3 "4x (3 gen)" 4
+        "2x (1 gen)" 2 "3x (2 gen)" 3 "4x (3 gen)" 4 "5x (4 gen)" 5 "6x (5 gen)" 6
     ifeq flt_frame_generation 1
         pairs --status "SDK 3.1.6 is the newer reusable Vulkan FI/OF scheduler and the default. Legacy 1.1.4 remains available for compatibility comparison." \
             "FSR3 FG scheduler" flt_frame_generation_backend \

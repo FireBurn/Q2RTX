@@ -236,6 +236,17 @@ typedef struct QVK_s {
 	bool                        supports_colorspace;
 	bool                        supports_debug_lines;
 	bool                        supports_smooth_lines;
+	bool                        supports_storage_buffer_8bit;
+	bool                        supports_subgroup_extended_types;
+	bool                        supports_vulkan_memory_model;
+	bool                        supports_vulkan_memory_model_device_scope;
+	bool                        supports_scalar_block_layout;
+	bool                        supports_subgroup_size_control;
+	bool                        supports_synchronization2;
+	bool                        supports_workgroup_memory_explicit_layout;
+	bool                        supports_cooperative_matrix;
+	bool                        supports_shader_float8;
+	bool                        supports_shader_float8_coopmat;
 
 	cmd_buf_group_t             cmd_buffers_graphics;
 	cmd_buf_group_t             cmd_buffers_transfer;
@@ -914,6 +925,10 @@ VkResult vkpt_tone_mapping_destroy_pipelines(void);
 VkResult vkpt_tone_mapping_record_cmd_buffer(VkCommandBuffer cmd_buf, float frame_time);
 void vkpt_tone_mapping_request_reset(void);
 void vkpt_tone_mapping_draw_debug(void);
+
+VkResult vkpt_dlss_nr_initialize(void);
+VkResult vkpt_dlss_nr_destroy(void);
+void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf);
 
 VkResult vkpt_shadow_map_initialize(void);
 VkResult vkpt_shadow_map_destroy(void);
