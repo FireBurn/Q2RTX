@@ -937,7 +937,12 @@ void vkpt_upscaler_init_cvars(void)
     cvar_flt_frame_generation_rendered_fps     = Cvar_Get("flt_frame_generation_rendered_fps", "0", CVAR_ROM | CVAR_NOARCHIVE);
     cvar_flt_frame_generation_generated_fps    = Cvar_Get("flt_frame_generation_generated_fps", "0", CVAR_ROM | CVAR_NOARCHIVE);
     cvar_flt_frame_generation_debug_capture    = Cvar_Get("flt_frame_generation_debug_capture", "0", CVAR_NOARCHIVE);
-    cvar_flt_temporal_debug_view               = Cvar_Get("flt_temporal_debug_view", "0", CVAR_ARCHIVE);
+    cvar_t *stale_debug_view = Cvar_FindVar("flt_temporal_debug_view");
+    const bool reset_stale_debug_view = stale_debug_view &&
+        (stale_debug_view->flags & CVAR_ARCHIVE) != 0;
+    cvar_flt_temporal_debug_view = Cvar_Get("flt_temporal_debug_view", "0", CVAR_NOARCHIVE);
+    if (reset_stale_debug_view && cvar_flt_temporal_debug_view->integer != 0)
+        Cvar_SetByVar(cvar_flt_temporal_debug_view, "0", FROM_CODE);
 
 #ifdef VKPT_UNIVERSAL_SCALERS
     for (int i = 0; i < USVK_SCALER_COUNT; ++i) {

@@ -31,15 +31,19 @@ fi
 # add new renderer cvar values (notably FSR3.1.5) without requiring users to
 # delete their local media archive.  Preserve an older custom menu once; set
 # Q2RTX_SKIP_MENU_UPDATE=1 to keep managing a custom menu manually.
-MENU_REVISION="Q2RTX menu revision: 2026-09-fsr3-fsr4-v07-rr-fg-gate"
 MENU_SOURCE="${DATA_PREFIX:+${DATA_PREFIX}/baseq2/q2rtx.menu}"
 MENU_DEST="${XDG_DATA_HOME}/quake2rtx/baseq2/q2rtx.menu"
+MENU_REVISION=""
+if [[ -n "${MENU_SOURCE}" && -f "${MENU_SOURCE}" ]]; then
+	MENU_REVISION="$(grep -m1 -o 'Q2RTX menu revision: [^[:space:]]*' "${MENU_SOURCE}" || true)"
+fi
+: "${MENU_REVISION:=Q2RTX menu revision: 2026-12-universal-scalers-v2}"
 if [[ "${Q2RTX_SKIP_MENU_UPDATE:-0}" != "1" && -n "${MENU_SOURCE}" && -f "${MENU_SOURCE}" ]]; then
 	if [[ ! -f "${MENU_DEST}" ]] || ! grep -Fq "${MENU_REVISION}" "${MENU_DEST}"; then
 		if [[ -f "${MENU_DEST}" && ! -f "${MENU_DEST}.pre-fsr-menu-update" ]]; then
 			cp -p "${MENU_DEST}" "${MENU_DEST}.pre-fsr-menu-update"
 		fi
-		cp -p "${MENU_SOURCE}" "${MENU_DEST}"
+		cp -f "${MENU_SOURCE}" "${MENU_DEST}"
 	fi
 fi
 
