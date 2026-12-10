@@ -46,9 +46,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_vulkan.h>
 
-#include "ffx_vk_framegeneration_presenter.h"
-#include "ffx_vk_temporal_lifecycle.h"
-#include "ffx_vk_unified_sr.h"
+#ifdef VKPT_UNIVERSAL_SCALERS
+#include "usvk.h"
+#endif
 #include "video_recorder.h"
 
 #include <stdio.h>
@@ -730,16 +730,17 @@ create_swapchain(void)
 	 * normal low-latency mode while frame generation is requested. A temporal
 	 * debug view replaces final presentation and suspends FG, so this must match
 	 * R_BeginFrame_RTX's policy or every debug frame recreates the swapchain. */
+#ifdef VKPT_UNIVERSAL_SCALERS
 	qvk.surf_framegen_fifo = cvar_flt_frame_generation &&
 		cvar_flt_frame_generation->integer != 0 &&
 		(!cvar_flt_temporal_debug_view ||
 		 cvar_flt_temporal_debug_view->integer == VKPT_TEMPORAL_DEBUG_OFF);
 
-	FfxVkFrameGenerationSyncPolicy sync_policy = (qvk.surf_vsync == 0)
-		? FFX_VK_FRAME_GENERATION_SYNC_POLICY_RELAXED_FIFO
-		: FFX_VK_FRAME_GENERATION_SYNC_POLICY_STRICT_FIFO;
+	UsVkFrameGenSyncPolicy sync_policy = (qvk.surf_vsync == 0)
+		? USVK_FRAMEGEN_SYNC_RELAXED_FIFO
+		: USVK_FRAMEGEN_SYNC_STRICT_FIFO;
 
-	qvk.present_mode = ffxVkFrameGenerationSelectPresentModeEx(
+	qvk.present_mode = usvkFrameGenSelectPresentModeEx(
 		qvk.surf_framegen_fifo, qvk.surf_vsync, sync_policy, avail_present_modes,
 		num_present_modes);
 	if (qvk.surf_framegen_fifo) {
@@ -748,6 +749,10 @@ create_swapchain(void)
 		else
 			Com_Printf("FSR3 FG: FIFO presentation pacing selected for generated-real pairs.\n");
 	}
+#else
+	qvk.surf_framegen_fifo = false;
+	qvk.present_mode = qvk.surf_vsync ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR;
+#endif
 
 	if(surf_capabilities.currentExtent.width != ~0u) {
 		qvk.extent_unscaled = surf_capabilities.currentExtent;
@@ -762,14 +767,21 @@ create_swapchain(void)
 
 	/* Two or more images may be acquired by an FG render while the presentation engine
 	 * retains its minimum set. Scale swapchain requirements with multiplier (min + multiplier). */
+#ifdef VKPT_UNIVERSAL_SCALERS
 	uint32_t fg_multiplier = (cvar_flt_frame_generation_multiplier && cvar_flt_frame_generation_multiplier->integer >= 2)
-		? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, FFX_VK_FRAME_GENERATION_MAX_SLOTS)
+		? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, USVK_FRAMEGEN_MAX_SLOTS)
 		: 2u;
 	qvk.framegen_required_swap_chain_images =
-		ffxVkFrameGenerationRequiredImageCountMulti(surf_capabilities.minImageCount, fg_multiplier, true);
-	uint32_t num_images = ffxVkFrameGenerationRequestedImageCountMulti(
+		usvkFrameGenRequiredImageCountMulti(surf_capabilities.minImageCount, fg_multiplier, true);
+	uint32_t num_images = usvkFrameGenRequestedImageCountMulti(
 		surf_capabilities.minImageCount, surf_capabilities.maxImageCount,
 		fg_multiplier, qvk.surf_framegen_fifo);
+#else
+	qvk.framegen_required_swap_chain_images = surf_capabilities.minImageCount;
+	uint32_t num_images = surf_capabilities.minImageCount + 1;
+	if (surf_capabilities.maxImageCount > 0)
+		num_images = min(num_images, surf_capabilities.maxImageCount);
+#endif
 
 	VkSwapchainCreateInfoKHR swpch_create_info = {
 		.sType                 = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
@@ -1620,6 +1632,22 @@ init_vulkan(void)
 		.synchronization2 = qvk.supports_synchronization2,
 		.shaderIntegerDotProduct = qvk.supports_dot4,
 	};
+#ifdef VKPT_UNIVERSAL_SCALERS
+	UsVkGpuCapabilities usvk_hw_caps;
+	UsVkRequiredDeviceFeatures usvk_req;
+	memset(&usvk_hw_caps, 0, sizeof(usvk_hw_caps));
+	memset(&usvk_req, 0, sizeof(usvk_req));
+	if (usvkQueryDeviceCapabilities(qvk.physical_device, &usvk_hw_caps) &&
+		usvkQueryRequiredDeviceFeatures(qvk.physical_device, &usvk_req)) {
+		device_features_vk12.bufferDeviceAddress |= usvk_req.vk12.bufferDeviceAddress;
+		device_features_vk12.runtimeDescriptorArray |= usvk_req.vk12.runtimeDescriptorArray;
+		device_features_vk12.uniformBufferStandardLayout |= usvk_req.vk12.uniformBufferStandardLayout;
+		device_features_vk12.scalarBlockLayout |= usvk_req.vk12.scalarBlockLayout;
+		device_features_vk12.vulkanMemoryModel |= usvk_req.vk12.vulkanMemoryModel;
+		device_features_vk12.vulkanMemoryModelDeviceScope |= usvk_req.vk12.vulkanMemoryModelDeviceScope;
+		device_features_vk13.computeFullSubgroups = usvk_req.vk13.computeFullSubgroups;
+	}
+#endif
 	VkPhysicalDeviceFeatures2 device_features = {
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2_KHR,
 		.pNext = &device_features_vk13,
@@ -1691,6 +1719,9 @@ init_vulkan(void)
 	uint32_t max_extension_count = LENGTH(vk_requested_device_extensions_common);
 	max_extension_count += max(LENGTH(vk_requested_device_extensions_ray_pipeline), LENGTH(vk_requested_device_extensions_ray_query));
 	max_extension_count += NUM_OPTIONAL_DEVICE_EXTENSIONS;
+#ifdef VKPT_UNIVERSAL_SCALERS
+	max_extension_count += USVK_MAX_DEVICE_EXTENSIONS;
+#endif
 
 	const char** device_extensions = alloca(sizeof(char*) * max_extension_count);
 	uint32_t device_extension_count = 0;
@@ -1719,6 +1750,20 @@ init_vulkan(void)
 			append_string_list(device_extensions, &device_extension_count, max_extension_count,
 							   optional_device_extension_name + i, 1);
 	}
+#ifdef VKPT_UNIVERSAL_SCALERS
+	for (uint32_t i = 0; i < usvk_req.extensionCount; i++) {
+		const char *req_ext = usvk_req.extensionNames[i];
+		bool already_added = false;
+		for (uint32_t j = 0; j < device_extension_count; j++) {
+			if (strcmp(device_extensions[j], req_ext) == 0) {
+				already_added = true;
+				break;
+			}
+		}
+		if (!already_added)
+			append_string_list(device_extensions, &device_extension_count, max_extension_count, &req_ext, 1);
+	}
+#endif
 
 	dev_create_info.enabledExtensionCount = device_extension_count;
 	dev_create_info.ppEnabledExtensionNames = device_extensions;
@@ -1792,6 +1837,11 @@ init_vulkan(void)
 		coopmat2_feat.pNext = device_features.pNext;
 		device_features.pNext = &coopmat2_feat;
 	}
+#endif
+
+#ifdef VKPT_UNIVERSAL_SCALERS
+	usvkIntersectEnabledCapabilities(&usvk_hw_caps, &dev_create_info, &qvk.usvk_caps);
+	Com_Printf("UniversalScalers GPU tier: %s\n", usvkGetGpuSummary(&qvk.usvk_caps));
 #endif
 
 	/* create device and queue */
@@ -3747,8 +3797,12 @@ R_RenderFrame_RTX(refdef_t *fd)
 				 * for this one generated slot; the provider is then ready to
 				 * interpolate the following history-valid frame. */
 				qvk.framegen_generated_frame_ready =
-					ffxVkFrameGenerationShouldPresentGenerated(true,
+#ifdef VKPT_UNIVERSAL_SCALERS
+					usvkFrameGenShouldPresentGenerated(true,
 						!generated_frame_safe);
+#else
+					false;
+#endif
 			} else {
 				/* The real HUDless scene is already complete. Present it on both
 				 * acquired images rather than using a failed/partial generated output. */
@@ -3919,12 +3973,16 @@ static void drs_process(void)
 	if (cvar_flt_upscaler && vkpt_upscaler_uses_unified_drs())
 	{
 		float current_scale_f = (float)drs_effective_scale;
-		float new_scale_f = ffxVkUnifiedSrCalculateDrsScale(
+#ifdef VKPT_UNIVERSAL_SCALERS
+		float new_scale_f = usvkCalculateDrsScale(
 			(float)representative_time,
 			(float)target_time,
 			current_scale_f,
 			(float)cvar_drs_minscale->integer,
 			(float)cvar_drs_maxscale->integer);
+#else
+		float new_scale_f = current_scale_f;
+#endif
 		scale = (int)roundf(new_scale_f);
 	}
 	else if (representative_time < target_time * cvar_drs_adjust_up->value)
@@ -3999,12 +4057,14 @@ R_BeginFrame_RTX(void)
 	 * and FI/OF only resumes after fresh temporal history exists. */
 	const bool framegen_window_active = cls.active == ACT_ACTIVATED;
 	static bool framegen_previous_window_active = true;
-	if (ffxVkTemporalPresentationAvailabilityChanged(
+#ifdef VKPT_UNIVERSAL_SCALERS
+	if (usvkTemporalPresentationAvailabilityChanged(
 		framegen_previous_window_active, framegen_window_active)) {
 		framegen_previous_window_active = framegen_window_active;
 		vkpt_temporal_request_reset(VKPT_TEMPORAL_RESET_FOCUS_CHANGED);
 		vkpt_upscaler_request_reset();
 	}
+#endif
 
 	qvk.current_frame_index = qvk.frame_counter % MAX_FRAMES_IN_FLIGHT;
 
@@ -4101,12 +4161,14 @@ R_BeginFrame_RTX(void)
 	 * for the queue to consume it before reusing presentation semaphores. A
 	 * reset still records a paired real-scene present to seed FI/OF history, so
 	 * it likewise needs one drain before acquiring that pair. */
-	if (ffxVkFrameGenerationTransitionNeedsQuiescence(
+#ifdef VKPT_UNIVERSAL_SCALERS
+	if (usvkFrameGenTransitionNeedsQuiescence(
 		framegen_present_was_active, qvk.framegen_present_active) ||
 		(qvk.framegen_present_active &&
 		 vkpt_upscaler_frame_generation_reset_pending())) {
 		_VK(vkQueueWaitIdle(qvk.queue_graphics));
 	}
+#endif
 	if (!cvar_flt_frame_generation || cvar_flt_frame_generation->integer == 0)
 		vkpt_upscaler_frame_generation_publish_status(false, "off");
 	else if (temporal_debug_requested)
@@ -4125,12 +4187,13 @@ R_BeginFrame_RTX(void)
 		vkpt_upscaler_frame_generation_publish_status(false,
 			"fallback: upscaler/frame-generation temporal contract unavailable");
 	qvk.framegen_generated_frame_ready = false;
-	qvk.framegen_acquired_pair = (FfxVkFrameGenerationAcquiredPair) { 0 };
+#ifdef VKPT_UNIVERSAL_SCALERS
+	qvk.framegen_acquired_pair = (UsVkFrameGenAcquiredPair) { 0 };
 	if (qvk.framegen_present_active) {
 		/* The shared callback helper preserves the first acquired image for a
 		 * one-image fallback if WSI cannot immediately reserve the real target. */
-		FfxVkFrameGenerationAcquiredPair pair;
-		VkResult res_swapchain = ffxVkFrameGenerationAcquirePair(
+		UsVkFrameGenAcquiredPair pair;
+		VkResult res_swapchain = usvkFrameGenAcquirePair(
 			acquire_framegen_swapchain_image, NULL,
 			qvk.semaphores[qvk.current_frame_index][0].image_available,
 			qvk.framegen_image_available[qvk.current_frame_index],
@@ -4162,7 +4225,11 @@ R_BeginFrame_RTX(void)
 			qvk.framegen_acquired_pair = pair;
 			qvk.current_swap_chain_image_index = pair.realImageIndex;
 		}
-	} else {
+	} else
+#else
+	qvk.framegen_present_active = false;
+#endif
+	{
 		VkResult res_swapchain = acquire_framegen_swapchain_image(NULL,
 			qvk.semaphores[qvk.current_frame_index][0].image_available,
 			&qvk.current_swap_chain_image_index);
@@ -4298,7 +4365,9 @@ R_EndFrame_RTX(void)
 	bool framegen_generated_presented = false;
 	bool framegen_alpha_ui_composited = false;
 	bool temporal_debug_active = false;
-	FfxVkFrameGenerationPresentPlan framegen_present_plan = { 0 };
+#ifdef VKPT_UNIVERSAL_SCALERS
+	UsVkFrameGenPresentPlan framegen_present_plan = { 0 };
+#endif
 	unsigned int temporal_debug_image = VKPT_IMG_CLEAR;
 	VkImageView temporal_debug_image_view = VK_NULL_HANDLE;
 	VkExtent2D temporal_debug_extent = { 0, 0 };
@@ -4327,9 +4396,10 @@ R_EndFrame_RTX(void)
 				&temporal_debug_view, NULL, 0);
 	}
 
+#ifdef VKPT_UNIVERSAL_SCALERS
 	if (qvk.framegen_present_active) {
 		uint32_t fg_multiplier = (cvar_flt_frame_generation_multiplier && cvar_flt_frame_generation_multiplier->integer >= 2)
-			? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, FFX_VK_FRAME_GENERATION_MAX_SLOTS)
+			? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, USVK_FRAMEGEN_MAX_SLOTS)
 			: 2u;
 		/* The portable plan deliberately retains the acquired WSI semaphore with
 		 * each slot. It also substitutes the real scene on an FI reset/rejection
@@ -4343,8 +4413,8 @@ R_EndFrame_RTX(void)
 				qvk.framegen_acquired_pair.generatedAvailableSemaphore,
 				qvk.framegen_acquired_pair.realAvailableSemaphore
 			};
-			FfxVkFrameGenerationMultiPresentPlan multi_present_plan;
-			if (!ffxVkFrameGenerationBuildMultiPresentPlan(
+			UsVkFrameGenMultiPresentPlan multi_present_plan;
+			if (!usvkFrameGenBuildMultiPresentPlan(
 				fg_multiplier, acquired_indices, acquired_semaphores, 2,
 				qvk.framegen_generated_frame_ready, !qvk.framegen_generated_frame_ready,
 				&multi_present_plan)) {
@@ -4356,7 +4426,7 @@ R_EndFrame_RTX(void)
 			framegen_present_plan.slots[0] = multi_present_plan.slots[0];
 			framegen_present_plan.slots[1] = multi_present_plan.slots[multi_present_plan.slotCount - 1];
 		} else {
-			if (!ffxVkFrameGenerationBuildPresentPlan(&qvk.framegen_acquired_pair,
+			if (!usvkFrameGenBuildPresentPlan(&qvk.framegen_acquired_pair,
 				qvk.framegen_generated_frame_ready, !qvk.framegen_generated_frame_ready,
 				&framegen_present_plan) || framegen_present_plan.slotCount != 2u) {
 				Com_EPrintf("FSR3 FG: invalid acquired-image presentation plan.\n");
@@ -4376,7 +4446,7 @@ R_EndFrame_RTX(void)
 		 * the image aliases another GPU's semaphore on a device-group build and
 		 * permits an illegal re-signal while its presentation is still pending. */
 		VkSemaphore generated_signal = qvk.swap_chain_render_finished[
-			ffxVkFrameGenerationRenderFinishedSemaphoreIndex(
+			usvkFrameGenRenderFinishedSemaphoreIndex(
 				generated_index, 0, qvk.device_count)];
 		VkSemaphore generated_wait = qvk.semaphores[qvk.current_frame_index][0].image_available;
 		VkPipelineStageFlags generated_wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -4428,6 +4498,7 @@ R_EndFrame_RTX(void)
 		 * that defeats analytical frame generation's intended cadence. */
 		qvk.current_swap_chain_image_index = real_index;
 	}
+#endif
 
 	VkCommandBuffer cmd_buf = vkpt_begin_command_buffer(&qvk.cmd_buffers_graphics);
 	ensure_acquired_swapchain_image_initialized(cmd_buf, qvk.current_swap_chain_image_index);
@@ -4480,9 +4551,12 @@ R_EndFrame_RTX(void)
 	vkpt_video_recorder_record_frame(cmd_buf, qvk.swap_chain_images[qvk.current_swap_chain_image_index], qvk.extent_unscaled);
 
 	VkSemaphore wait_semaphores[] = {
+#ifdef VKPT_UNIVERSAL_SCALERS
 		qvk.framegen_present_active
 			? framegen_present_plan.slots[1].imageAvailableSemaphore
-			: qvk.semaphores[qvk.current_frame_index][0].image_available
+			:
+#endif
+			  qvk.semaphores[qvk.current_frame_index][0].image_available
 	};
 	VkPipelineStageFlags wait_stages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
 	uint32_t wait_device_indices[] = { 0 };
@@ -4491,9 +4565,14 @@ R_EndFrame_RTX(void)
 	uint32_t signal_device_indices[VKPT_MAX_GPUS];
 	for (int gpu = 0; gpu < qvk.device_count; gpu++)
 	{
+#ifdef VKPT_UNIVERSAL_SCALERS
 		signal_semaphores[gpu] = qvk.swap_chain_render_finished[
-			ffxVkFrameGenerationRenderFinishedSemaphoreIndex(
+			usvkFrameGenRenderFinishedSemaphoreIndex(
 				qvk.current_swap_chain_image_index, gpu, qvk.device_count)];
+#else
+		signal_semaphores[gpu] = qvk.swap_chain_render_finished[
+			(size_t)qvk.current_swap_chain_image_index * (size_t)qvk.device_count + (size_t)gpu];
+#endif
 		signal_device_indices[gpu] = gpu;
 	}
 	vkpt_submit_command_buffer(
@@ -4538,10 +4617,7 @@ R_EndFrame_RTX(void)
 		/* This is the first point at which "active" means that an actual
 		 * interpolated frame and its following real frame both reached WSI. */
 		vkpt_upscaler_frame_generation_publish_status(true,
-			cvar_flt_frame_generation_backend &&
-			cvar_flt_frame_generation_backend->integer == 1
-				? "FSR3 3.1.6 FI/OF frame generation active (FIFO pacing)"
-				: "FSR3 1.1.4 frame generation active (FIFO pacing)");
+			"FSR3 3.1.6 FI/OF frame generation active (FIFO pacing)");
 	} else if (qvk.framegen_present_active && qvk.framegen_generated_frame_ready) {
 		vkpt_upscaler_frame_generation_publish_status(false,
 			"fallback: generated or real present was rejected");
@@ -4743,17 +4819,20 @@ R_Init_RTX(bool total)
 	cvar_flt_temporal_lf->changed = temporal_cvar_changed;
 	cvar_flt_temporal_spec->changed = temporal_cvar_changed;
 	cvar_flt_enable->changed = temporal_cvar_changed;
-	cvar_flt_fsr_enable->changed = temporal_cvar_changed;
-	cvar_flt_upscaler->changed = temporal_cvar_changed;
-	cvar_flt_fsr_quality->changed = temporal_cvar_changed;
-	cvar_flt_fsr3_sharpening->changed = temporal_cvar_changed;
-	cvar_flt_fsr4_sharpening->changed = temporal_cvar_changed;
-	cvar_flt_fsr4_auto_exposure->changed = temporal_cvar_changed;
-	cvar_flt_fsr4_dynamic_resolution->changed = temporal_cvar_changed;
-	cvar_flt_frame_generation->changed = temporal_cvar_changed;
-	cvar_flt_frame_generation_backend->changed = temporal_cvar_changed;
-	cvar_flt_frame_generation_multiplier->changed = temporal_cvar_changed;
-	cvar_flt_frame_generation_min_rendered_fps->changed = temporal_cvar_changed;
+	if (cvar_flt_upscaler)
+		cvar_flt_upscaler->changed = temporal_cvar_changed;
+	if (cvar_flt_upscaler_quality)
+		cvar_flt_upscaler_quality->changed = temporal_cvar_changed;
+	if (cvar_flt_upscaler_sharpness)
+		cvar_flt_upscaler_sharpness->changed = temporal_cvar_changed;
+	if (cvar_flt_upscaler_reactive_mask)
+		cvar_flt_upscaler_reactive_mask->changed = temporal_cvar_changed;
+	if (cvar_flt_frame_generation)
+		cvar_flt_frame_generation->changed = temporal_cvar_changed;
+	if (cvar_flt_frame_generation_multiplier)
+		cvar_flt_frame_generation_multiplier->changed = temporal_cvar_changed;
+	if (cvar_flt_frame_generation_min_rendered_fps)
+		cvar_flt_frame_generation_min_rendered_fps->changed = temporal_cvar_changed;
 
 	cvar_pt_dof->changed = accumulation_cvar_changed;
 	cvar_pt_aperture->changed = accumulation_cvar_changed;

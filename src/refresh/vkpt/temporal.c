@@ -17,7 +17,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 */
 
 #include "vkpt.h"
-#include "ffx_vk_temporal_lifecycle.h"
+#ifdef VKPT_UNIVERSAL_SCALERS
+#include "usvk_types.h"
+#endif
 
 #include <math.h>
 #include <stdarg.h>
@@ -60,18 +62,28 @@ static bool
 camera_cut_detected(const VkptTemporalCamera *current,
 	const VkptTemporalCamera *previous)
 {
-	const FfxVkTemporalCameraState portable_current = {
+#ifdef VKPT_UNIVERSAL_SCALERS
+	const UsVkTemporalCameraState portable_current = {
 		.position = { current->position[0], current->position[1], current->position[2] },
 		.forward = { current->forward[0], current->forward[1], current->forward[2] },
 		.verticalFovRadians = current->vertical_fov_radians,
 	};
-	const FfxVkTemporalCameraState portable_previous = {
+	const UsVkTemporalCameraState portable_previous = {
 		.position = { previous->position[0], previous->position[1], previous->position[2] },
 		.forward = { previous->forward[0], previous->forward[1], previous->forward[2] },
 		.verticalFovRadians = previous->vertical_fov_radians,
 	};
 
-	return ffxVkTemporalCameraCutDetected(&portable_current, &portable_previous);
+	return usvkTemporalCameraCutDetected(&portable_current, &portable_previous);
+#else
+	vec3_t delta;
+	VectorSubtract(current->position, previous->position, delta);
+	if (VectorLength(delta) > 192.0f)
+		return true;
+	if (DotProduct(current->forward, previous->forward) < 0.45f)
+		return true;
+	return fabsf(current->vertical_fov_radians - previous->vertical_fov_radians) > 0.35f;
+#endif
 }
 
 static bool

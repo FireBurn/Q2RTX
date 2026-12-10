@@ -156,7 +156,7 @@ begin hw_video_record
 end
 
 begin video
-// Q2RTX menu revision: 2026-09-fsr3-fsr4-v07-rr-fg-gate
+// Q2RTX menu revision: 2026-12-universal-scalers-v2
 //title "Video Setup"
     background #212F3CD0
     style --compact
@@ -260,9 +260,6 @@ begin frame_generation_settings
         "multi-frame multiplier" flt_frame_generation_multiplier \
         "2x (1 gen)" 2 "3x (2 gen)" 3 "4x (3 gen)" 4 "5x (4 gen)" 5 "6x (5 gen)" 6
     ifeq flt_frame_generation 1
-        pairs --status "SDK 3.1.6 is the newer reusable Vulkan FI/OF scheduler and the default. Legacy 1.1.4 remains available for compatibility comparison." \
-            "FSR3 FG scheduler" flt_frame_generation_backend \
-            "Legacy 1.1.4" 0 "SDK 3.1.6 (default)" 1
         range --status "Minimum completed render FPS for generation. 30 is conservative, 60 is target, and 0 disables safety gate." \
             "FSR3 FG minimum FPS" flt_frame_generation_min_rendered_fps 0 120 1
     endif
@@ -309,14 +306,6 @@ begin temporal_diagnostics
         "upscaler" flt_upscaler_reason
     static --width 52 --status "active analytical-frame-generation state or the exact suspension/fallback reason" \
         "frame generation" flt_frame_generation_reason
-    static --width 52 --status "official neural FSR4 provider availability; source-v07 FSR4 is a separate runnable Vulkan path" \
-        "official FSR4.1.1" flt_fsr4_official_provider_reason
-    static --width 52 --status "official neural Ray Regeneration provider availability; the RR debug views and contract are provider-neutral inputs" \
-        "official Ray Regeneration" flt_ray_regeneration_provider_reason
-    static --width 52 --status "official neural ML Frame Generation availability; the active FSR3 FI/OF option is analytical, not MLFG" \
-        "official ML Frame Generation" flt_ml_frame_generation_provider_reason
-    static --width 52 --status "official Radiance Caching availability; the SDK provider is signed DX12 and no native Vulkan path is supplied" \
-        "official Radiance Caching" flt_radiance_caching_provider_reason
     static --width 12 "rendered FPS" flt_frame_generation_rendered_fps
     static --width 12 "generated FPS" flt_frame_generation_generated_fps
     action "back" popmenu

@@ -291,24 +291,11 @@ SET(SRC_VKPT
 )
 
 IF(BUILD_TESTING)
-    add_executable(fsr4_schedule_test
-        ${CMAKE_SOURCE_DIR}/extern/UniversalScalers-Vulkan/tests/fsr4_v07_assets_test.c)
-    target_link_libraries(fsr4_schedule_test PRIVATE UniversalScalers::fsr4-v07-assets)
-    add_test(NAME fsr4_schedule COMMAND fsr4_schedule_test)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
-        add_test(NAME fsr4_v07_assets
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_fsr4_v07_assets.py
-                ${CMAKE_SOURCE_DIR}/baseq2/fsr4_shaders)
-        add_test(NAME temporal_provider_status
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_temporal_provider_status.py
-                ${CMAKE_SOURCE_DIR}/baseq2/q2rtx.menu
-                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/upscaler.c)
         add_test(NAME framegen_target_isolation
             COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_framegen_target_isolation.py
+                ${CMAKE_SOURCE_DIR}/tests/verify_framegen_target_isolation.py
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/shader/global_textures.h
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/upscaler.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/main.c)
@@ -398,59 +385,6 @@ IF(IS_64_BIT)
         compile_shader(SOURCE_FILE ${s} OUTPUT_FILE_LIST shader_bytecode)
     endforeach()
 
-    # FSR4 INT8 shaders and model assets are generated separately.  The script
-    # accepts either a native DXC or dxc.exe (automatically run through Wine).
-    # Keep this target opt-in: the source-bearing model payload has separate
-    # provenance/distribution constraints and is not part of a normal build.
-    set(FSR4_SDK_ROOT "" CACHE PATH "Path to the source-bearing AMD FSR4 SDK root")
-    set(FSR4_PRESET "performance" CACHE STRING "FSR4 model preset")
-    set_property(CACHE FSR4_PRESET PROPERTY STRINGS
-        all native quality balanced performance ultraperf drs)
-    set(FSR4_DXC "$ENV{DXC_BIN}" CACHE FILEPATH
-        "Path to native dxc or Windows dxc.exe used for FSR4 SPIR-V")
-    set(FSR4_WINE "$ENV{WINE_BIN}" CACHE FILEPATH
-        "Wine executable used when FSR4_DXC is a Windows .exe")
-    if(NOT FSR4_DXC)
-        find_program(FSR4_DXC_AUTO NAMES dxc PATHS "$ENV{VULKAN_SDK}/bin")
-        if(FSR4_DXC_AUTO)
-            set(FSR4_DXC "${FSR4_DXC_AUTO}" CACHE FILEPATH
-                "Path to native dxc or Windows dxc.exe used for FSR4 SPIR-V" FORCE)
-        endif()
-    endif()
-    if(NOT FSR4_WINE)
-        find_program(FSR4_WINE_AUTO NAMES wine)
-        if(FSR4_WINE_AUTO)
-            set(FSR4_WINE "${FSR4_WINE_AUTO}" CACHE FILEPATH
-                "Wine executable used when FSR4_DXC is a Windows .exe" FORCE)
-        endif()
-    endif()
-
-    set(FSR4_SHADER_OUT "${CMAKE_SOURCE_DIR}/baseq2/fsr4_shaders")
-    set(FSR4_SHADER_SCRIPT
-        "${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/compile_shaders_fsr4.sh")
-    add_custom_target(fsr4_shaders
-        COMMAND ${CMAKE_COMMAND} -E env
-                "DXC_BIN=${FSR4_DXC}"
-                "WINE_BIN=${FSR4_WINE}"
-                "${FSR4_SHADER_SCRIPT}"
-                "${FSR4_SDK_ROOT}" "${FSR4_PRESET}" "${FSR4_SHADER_OUT}"
-        DEPENDS
-            "${FSR4_SHADER_SCRIPT}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/fsr4_spirv_wrapper.hlsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/fsr4_spirv_compat.hlsli"
-            "${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/validate_fsr4_spirv.py"
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        COMMENT "Compiling and validating FSR4 ${FSR4_PRESET} SPIR-V/model assets"
-        VERBATIM)
-
-    if(FSR4_DXC AND FSR4_SDK_ROOT)
-        message(STATUS
-            "FSR4: target fsr4_shaders configured with DXC=${FSR4_DXC}, SDK=${FSR4_SDK_ROOT}")
-    else()
-        message(STATUS
-            "FSR4: target fsr4_shaders is opt-in; set FSR4_SDK_ROOT and FSR4_DXC")
-    endif()
-
     add_custom_target(shaders DEPENDS ${shader_bytecode})
 
     # The global image table is an ABI: inserting an image shifts all sampled
@@ -461,11 +395,11 @@ IF(IS_64_BIT)
     if(Python3_Interpreter_FOUND)
         add_custom_target(shader_global_texture_abi
             COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_global_texture_shader_abi.py
+                ${CMAKE_SOURCE_DIR}/tests/verify_global_texture_shader_abi.py
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/shader/global_textures.h
                 ${CMAKE_SOURCE_DIR}/baseq2/shader_vkpt
             DEPENDS ${shader_bytecode}
-                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_global_texture_shader_abi.py
+                ${CMAKE_SOURCE_DIR}/tests/verify_global_texture_shader_abi.py
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/shader/global_textures.h
             COMMENT "Verifying global texture bindings in compiled SPIR-V"
             VERBATIM)
@@ -473,12 +407,12 @@ IF(IS_64_BIT)
         if(BUILD_TESTING)
             add_test(NAME global_texture_shader_abi
                 COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_global_texture_shader_abi.py
+                    ${CMAKE_SOURCE_DIR}/tests/verify_global_texture_shader_abi.py
                     ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/shader/global_textures.h
                     ${CMAKE_SOURCE_DIR}/baseq2/shader_vkpt)
             add_test(NAME video_menu_layout
                 COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_video_menu_layout.py
+                    ${CMAKE_SOURCE_DIR}/tests/verify_video_menu_layout.py
                     ${CMAKE_SOURCE_DIR}/baseq2/q2rtx.menu
                     --menu-source ${CMAKE_CURRENT_SOURCE_DIR}/client/ui/menu.c)
         endif()
@@ -626,28 +560,11 @@ IF (TARGET client)
         ELSE ()
         TARGET_LINK_LIBRARIES(client vulkan)
         ENDIF()
-        TARGET_LINK_LIBRARIES(client UniversalScalers::framegeneration-presenter-policy)
-        IF (CONFIG_VKPT_FSR3)
-            # Keep the stable 1.1.4 portable path and the public-SDK 3.1.5
-            # scheduler bridge available to the same C renderer target.  The
-            # latter is selected only by its explicit experimental cvar.
+        IF (CONFIG_VKPT_UNIVERSAL_SCALERS)
             TARGET_LINK_LIBRARIES(client
-                UniversalScalers::portable
-                UniversalScalers::rayregeneration-contract
-                UniversalScalers::radiancecache-contract
-                UniversalScalers::dlss-contract
-                UniversalScalers::xess-contract
-                UniversalScalers::xess-recovered
-                UniversalScalers::mlframegen-contract
-                UniversalScalers::unified-sr
-                UniversalScalers::sgsr2
-                UniversalScalers::nis
-                UniversalScalers::dlss-nr
-                UniversalScalers::temporal-lifecycle
-                UniversalScalers::fsr4-v07-vulkan
-                UniversalScalers::fsr3-vk-backend-3.1.5
-                UniversalScalers::fsr3-vk-framegeneration-3.1.6)
-            TARGET_COMPILE_DEFINITIONS(client PRIVATE VKPT_FSR3=1)
+                UniversalScalers::Catalog
+                UniversalScalers::Vulkan)
+            TARGET_COMPILE_DEFINITIONS(client PRIVATE VKPT_UNIVERSAL_SCALERS=1)
         ENDIF()
     ENDIF()
 
@@ -826,38 +743,6 @@ IF(CONFIG_LINUX_PACKAGING_SUPPORT)
         "${CMAKE_SOURCE_DIR}/baseq2/q2rtx.menu"
         DESTINATION share/quake2rtx/baseq2
         COMPONENT shareware)
-
-    # The complete source-v07 FSR4 graph and its model initializer/weight pairs
-    # are versioned together. Downstream packages may still opt out explicitly,
-    # but an enabled install must never silently ship a partial, unusable model
-    # set. The per-model manifests perform hash validation at runtime; these
-    # configure-time checks make the required payload obvious to package builds.
-    IF(CONFIG_VKPT_INSTALL_FSR4_V07_ASSETS)
-        SET(FSR4_V07_ASSET_DIR "${CMAKE_SOURCE_DIR}/baseq2/fsr4_shaders")
-        IF(NOT EXISTS "${FSR4_V07_ASSET_DIR}/LICENSE-FSR4-v07.txt")
-            MESSAGE(FATAL_ERROR
-                "CONFIG_VKPT_INSTALL_FSR4_V07_ASSETS requires "
-                "${FSR4_V07_ASSET_DIR}/LICENSE-FSR4-v07.txt")
-        ENDIF()
-
-        FOREACH(FSR4_V07_MODEL native quality balanced performance ultraperf drs)
-            SET(FSR4_V07_PREFIX
-                "${FSR4_V07_ASSET_DIR}/fsr4_model_v07_i8_${FSR4_V07_MODEL}")
-            FOREACH(FSR4_V07_REQUIRED_SUFFIX
-                    initializers.bin pre_weights.bin shader_manifest.json)
-                IF(NOT EXISTS "${FSR4_V07_PREFIX}_${FSR4_V07_REQUIRED_SUFFIX}")
-                    MESSAGE(FATAL_ERROR
-                        "CONFIG_VKPT_INSTALL_FSR4_V07_ASSETS requires "
-                        "${FSR4_V07_PREFIX}_${FSR4_V07_REQUIRED_SUFFIX}")
-                ENDIF()
-            ENDFOREACH()
-        ENDFOREACH()
-
-        INSTALL(DIRECTORY
-            "${FSR4_V07_ASSET_DIR}"
-            DESTINATION share/quake2rtx/baseq2
-            COMPONENT shareware)
-    ENDIF()
 
     # Package data files, including the shareware pak0 for demo levels
     set (SHAREWARE_DATA_FILES_LIST
