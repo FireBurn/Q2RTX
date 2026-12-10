@@ -223,7 +223,7 @@ static bool locate_shader_dir(char *out_dir, size_t out_size)
     char candidate[MAX_OSPATH];
     if (fs_gamedir[0]) {
         Q_snprintf(candidate, sizeof(candidate), "%s/dlss_nr_shaders", fs_gamedir);
-        if (file_exists_in_dir(candidate, "passes/nr_prep_in.comp.spv")) {
+        if (file_exists_in_dir(candidate, "passes/nr_prep_in.spv")) {
             Q_strlcpy(out_dir, candidate, out_size);
             return true;
         }
@@ -231,7 +231,7 @@ static bool locate_shader_dir(char *out_dir, size_t out_size)
     if (sys_basedir && sys_basedir->string[0]) {
         Q_snprintf(candidate, sizeof(candidate), "%s/%s/dlss_nr_shaders",
                    sys_basedir->string, BASEGAME);
-        if (file_exists_in_dir(candidate, "passes/nr_prep_in.comp.spv")) {
+        if (file_exists_in_dir(candidate, "passes/nr_prep_in.spv")) {
             Q_strlcpy(out_dir, candidate, out_size);
             return true;
         }
