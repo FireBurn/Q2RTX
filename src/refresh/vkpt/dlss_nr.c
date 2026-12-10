@@ -21,6 +21,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #ifdef VKPT_FSR3
 #include "ffx_vk_dlss_nr.h"
+#include "ffx_vk_scaler_catalog.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,8 @@ static cvar_t *cvar_flt_dlss_nr_scale = NULL;
 static cvar_t *cvar_flt_dlss_nr_intensity = NULL;
 static cvar_t *cvar_flt_dlss_nr_style = NULL;
 static cvar_t *cvar_flt_dlss_nr_temporal = NULL;
+static cvar_t *cvar_flt_dlss_nr_available = NULL;
+static cvar_t *cvar_flt_dlss_nr_reason = NULL;
 
 static FfxVkDlssNrContext *dlss_nr_ctx = NULL;
 static FfxVkDlssNrCapabilities dlss_nr_caps;
@@ -39,6 +42,7 @@ static bool dlss_nr_caps_logged = false;
 static bool dlss_nr_init_failed = false;
 static uint32_t dlss_nr_ctx_width = 0;
 static uint32_t dlss_nr_ctx_height = 0;
+static int dlss_nr_ctx_mode = 0;
 static float dlss_nr_ctx_scale = 0.0f;
 static bool dlss_nr_ctx_temporal = false;
 static int dlss_nr_failed_mode = 0;
@@ -103,6 +107,33 @@ static bool locate_model_dir(char *out_dir, size_t out_size)
     return false;
 }
 
+static void dlss_nr_publish_status(const char *reason)
+{
+    if (!cvar_flt_dlss_nr_available) {
+        cvar_flt_dlss_nr_available = Cvar_Get("flt_dlss_nr_available", "1", CVAR_ROM);
+    }
+    if (!cvar_flt_dlss_nr_reason) {
+        cvar_flt_dlss_nr_reason = Cvar_Get("flt_dlss_nr_reason", "", CVAR_ROM);
+    }
+
+    unsigned mask = (1u << FFX_VK_NR_OFF);
+    if (dlss_nr_caps_probed && dlss_nr_caps.bestTier != FFX_VK_DLSS_NR_TIER_UNAVAILABLE) {
+        char model_dir[MAX_OSPATH];
+        if (has_nr_model_pack(getenv("FFX_VK_DLSS_NR_MODEL_DIR")) ||
+            locate_model_dir(model_dir, sizeof(model_dir))) {
+            mask |= (1u << FFX_VK_NR_AUTO);
+            if (dlss_nr_caps.supportsCoopMatFp8) {
+                mask |= (1u << FFX_VK_NR_SMALL_FP8);
+            }
+        }
+    }
+
+    Cvar_SetInteger(cvar_flt_dlss_nr_available, (int)mask, FROM_CODE);
+    if (reason && reason[0]) {
+        Cvar_SetByVar(cvar_flt_dlss_nr_reason, reason, FROM_CODE);
+    }
+}
+
 static bool locate_shader_dir(char *out_dir, size_t out_size)
 {
     char candidate[MAX_OSPATH];
@@ -135,6 +166,7 @@ static void dlss_nr_destroy_context(void)
     }
     dlss_nr_ctx_width = 0;
     dlss_nr_ctx_height = 0;
+    dlss_nr_ctx_mode = 0;
     dlss_nr_ctx_scale = 0.0f;
     dlss_nr_ctx_temporal = false;
     dlss_nr_reset_next = true;
@@ -143,7 +175,7 @@ static void dlss_nr_destroy_context(void)
 VkResult vkpt_dlss_nr_initialize(void)
 {
     if (!cvar_flt_dlss_nr) {
-        cvar_flt_dlss_nr = Cvar_Get("flt_dlss_nr", "0", CVAR_ARCHIVE);
+        cvar_flt_dlss_nr = Cvar_Get("flt_dlss_nr", "off", CVAR_ARCHIVE);
     }
     if (!cvar_flt_dlss_nr_scale) {
         cvar_flt_dlss_nr_scale = Cvar_Get("flt_dlss_nr_scale", "0", CVAR_ARCHIVE);
@@ -152,10 +184,27 @@ VkResult vkpt_dlss_nr_initialize(void)
         cvar_flt_dlss_nr_intensity = Cvar_Get("flt_dlss_nr_intensity", "1.0", CVAR_ARCHIVE);
     }
     if (!cvar_flt_dlss_nr_style) {
-        cvar_flt_dlss_nr_style = Cvar_Get("flt_dlss_nr_style", "0", CVAR_ARCHIVE);
+        cvar_flt_dlss_nr_style = Cvar_Get("flt_dlss_nr_style", "default", CVAR_ARCHIVE);
     }
     if (!cvar_flt_dlss_nr_temporal) {
         cvar_flt_dlss_nr_temporal = Cvar_Get("flt_dlss_nr_temporal", "1", CVAR_ARCHIVE);
+    }
+    if (!cvar_flt_dlss_nr_available) {
+        cvar_flt_dlss_nr_available = Cvar_Get("flt_dlss_nr_available", "1", CVAR_ROM);
+    }
+    if (!cvar_flt_dlss_nr_reason) {
+        cvar_flt_dlss_nr_reason = Cvar_Get("flt_dlss_nr_reason", "off", CVAR_ROM);
+    }
+    {
+        const char *canon_mode = ffxVkNeuralRenderModeToKey(
+            (int)ffxVkNeuralRenderKeyToMode(cvar_flt_dlss_nr->string));
+        if (Q_stricmp(cvar_flt_dlss_nr->string, canon_mode) != 0)
+            Cvar_SetByVar(cvar_flt_dlss_nr, canon_mode, FROM_CODE);
+        const char *canon_style = ffxVkNeuralRenderOptionValueToKey(
+            FFX_VK_NR_OPTION_STYLE,
+            ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, cvar_flt_dlss_nr_style->string));
+        if (canon_style && Q_stricmp(cvar_flt_dlss_nr_style->string, canon_style) != 0)
+            Cvar_SetByVar(cvar_flt_dlss_nr_style, canon_style, FROM_CODE);
     }
 
     if (!dlss_nr_caps_probed && qvk.instance != VK_NULL_HANDLE &&
@@ -178,6 +227,15 @@ VkResult vkpt_dlss_nr_initialize(void)
         }
     }
 
+    char model_dir[MAX_OSPATH];
+    if (!dlss_nr_caps_probed || dlss_nr_caps.bestTier == FFX_VK_DLSS_NR_TIER_UNAVAILABLE) {
+        dlss_nr_publish_status(dlss_nr_caps.reason[0] ? dlss_nr_caps.reason : "unavailable: unsupported GPU");
+    } else if (!locate_model_dir(model_dir, sizeof(model_dir))) {
+        dlss_nr_publish_status("unavailable: missing baseq2/dlss_models/*.bin");
+    } else {
+        dlss_nr_publish_status(va("off (ready: %s)", ffxVkDlssNrTierName(dlss_nr_caps.bestTier)));
+    }
+
     dlss_nr_init_failed = false;
     dlss_nr_reset_next = true;
     return VK_SUCCESS;
@@ -191,9 +249,19 @@ VkResult vkpt_dlss_nr_destroy(void)
 
 void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
 {
-    if (!cvar_flt_dlss_nr || cvar_flt_dlss_nr->integer == 0) {
+    const FfxVkNeuralRenderModeId want_mode_id = cvar_flt_dlss_nr
+        ? ffxVkNeuralRenderKeyToMode(cvar_flt_dlss_nr->string)
+        : FFX_VK_NR_OFF;
+    if (want_mode_id == FFX_VK_NR_OFF) {
         if (dlss_nr_ctx) {
             dlss_nr_destroy_context();
+            char model_dir[MAX_OSPATH];
+            if (dlss_nr_caps_probed && dlss_nr_caps.bestTier != FFX_VK_DLSS_NR_TIER_UNAVAILABLE &&
+                locate_model_dir(model_dir, sizeof(model_dir))) {
+                dlss_nr_publish_status(va("off (ready: %s)", ffxVkDlssNrTierName(dlss_nr_caps.bestTier)));
+            } else {
+                dlss_nr_publish_status("off");
+            }
         }
         dlss_nr_init_failed = false;
         return;
@@ -230,7 +298,7 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         qvk.images[VKPT_IMG_FLAT_MOTION] != VK_NULL_HANDLE &&
         qvk.images_views[VKPT_IMG_FLAT_MOTION] != VK_NULL_HANDLE;
 
-    const int want_mode = cvar_flt_dlss_nr->integer;
+    const int want_mode = (int)want_mode_id;
     if (dlss_nr_init_failed &&
         dlss_nr_failed_mode == want_mode &&
         fabsf(dlss_nr_failed_scale - want_scale) < 0.001f &&
@@ -239,6 +307,7 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
     }
 
     if (!dlss_nr_ctx ||
+        dlss_nr_ctx_mode != want_mode ||
         dlss_nr_ctx_width != display_w ||
         dlss_nr_ctx_height != display_h ||
         fabsf(dlss_nr_ctx_scale - want_scale) >= 0.001f ||
@@ -252,6 +321,7 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
             dlss_nr_failed_mode = want_mode;
             dlss_nr_failed_scale = want_scale;
             dlss_nr_failed_temporal = want_temporal;
+            dlss_nr_publish_status("unavailable: missing baseq2/dlss_models/*.bin");
             return;
         }
 
@@ -270,7 +340,8 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         ci.modelScale = want_scale;
         ci.modelDir = model_dir;
         ci.shaderDir = have_override_shaders ? shader_dir : NULL;
-        ci.model = (want_mode == 2) ? FFX_VK_DLSS_NR_MODEL_SMALL_FP8 : FFX_VK_DLSS_NR_MODEL_AUTO;
+        ci.model = (want_mode == FFX_VK_NR_SMALL_FP8)
+            ? FFX_VK_DLSS_NR_MODEL_SMALL_FP8 : FFX_VK_DLSS_NR_MODEL_AUTO;
         ci.preferredTier = FFX_VK_DLSS_NR_TIER_AUTO;
         ci.enableTemporal = want_temporal;
         ci.enableBufferDeviceAddress = true;
@@ -285,10 +356,12 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
             dlss_nr_failed_mode = want_mode;
             dlss_nr_failed_scale = want_scale;
             dlss_nr_failed_temporal = want_temporal;
+            dlss_nr_publish_status(va("failed: %s", err[0] ? err : qvk_result_to_string(cr)));
             return;
         }
 
         dlss_nr_init_failed = false;
+        dlss_nr_ctx_mode = want_mode;
         dlss_nr_ctx_width = display_w;
         dlss_nr_ctx_height = display_h;
         dlss_nr_ctx_scale = want_scale;
@@ -297,10 +370,12 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
 
         uint32_t mw = 0, mh = 0;
         ffxVkDlssNrGetModelExtent(dlss_nr_ctx, &mw, &mh);
+        const char *tier_name = ffxVkDlssNrTierName(ffxVkDlssNrGetActiveTier(dlss_nr_ctx));
         Com_Printf("DLSS 5 NR active: tier=%s display=%ux%u model=%ux%u temporal=%s\n",
-                   ffxVkDlssNrTierName(ffxVkDlssNrGetActiveTier(dlss_nr_ctx)),
-                   display_w, display_h, mw, mh,
+                   tier_name, display_w, display_h, mw, mh,
                    want_temporal ? "on" : "off");
+        dlss_nr_publish_status(va("active: %s (%ux%u, %s)", tier_name, mw, mh,
+                                  want_temporal ? "temporal" : "spatial"));
     }
 
     float intensity = cvar_flt_dlss_nr_intensity ? cvar_flt_dlss_nr_intensity->value : 1.0f;
@@ -312,7 +387,9 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         intensity = 1.0f;
     }
 
-    int style_val = cvar_flt_dlss_nr_style ? cvar_flt_dlss_nr_style->integer : 0;
+    int style_val = cvar_flt_dlss_nr_style
+        ? ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, cvar_flt_dlss_nr_style->string)
+        : (int)FFX_VK_DLSS_NR_STYLE_DEFAULT;
     if (style_val < (int)FFX_VK_DLSS_NR_STYLE_DEFAULT ||
         style_val > (int)FFX_VK_DLSS_NR_STYLE_CINEMATIC) {
         style_val = (int)FFX_VK_DLSS_NR_STYLE_DEFAULT;

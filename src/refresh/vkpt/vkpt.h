@@ -822,11 +822,11 @@ bool vkpt_temporal_debug_select(unsigned int *image_index, VkExtent2D *extent,
 bool vkpt_temporal_validate_current_frame(uint32_t required_inputs,
 	char *reason, size_t reason_size);
 
-void vkpt_fsr_init_cvars(void);
+void vkpt_upscaler_init_cvars(void);
 /* Console command implementation for a truthful snapshot of the selected
  * temporal provider, its current resource contract, and frame-generation
  * state.  It is read-only and safe while a frame is in flight. */
-void vkpt_fsr_print_diagnostics(void);
+void vkpt_upscaler_print_diagnostics(void);
 
 /* Read-only snapshot of the renderer-owned dynamic-resolution controller.
  * Temporal providers use this only for diagnostics; it does not update the
@@ -869,41 +869,42 @@ extern cvar_t *cvar_flt_fsr4_official_provider_reason;
 extern cvar_t *cvar_flt_ray_regeneration_provider_reason;
 extern cvar_t *cvar_flt_ml_frame_generation_provider_reason;
 extern cvar_t *cvar_flt_radiance_caching_provider_reason;
-void vkpt_fsr_request_reset(void);
-VkResult vkpt_fsr_initialize(void);
-VkResult vkpt_fsr_destroy(void);
-VkResult vkpt_fsr_create_pipelines(void);
-VkResult vkpt_fsr_destroy_pipelines(void);
-bool vkpt_fsr_is_requested(void);
-bool vkpt_fsr_is_enabled(void);
+void vkpt_upscaler_request_reset(void);
+VkResult vkpt_upscaler_initialize(void);
+VkResult vkpt_upscaler_destroy(void);
+VkResult vkpt_upscaler_create_pipelines(void);
+VkResult vkpt_upscaler_destroy_pipelines(void);
+bool vkpt_upscaler_is_requested(void);
+bool vkpt_upscaler_is_enabled(void);
+bool vkpt_upscaler_uses_unified_drs(void);
 /* Resolve a debug view backed by an active upscaler. FSR4's private history
  * remains provider-owned; this borrows only its sampled VkImageView. */
-bool vkpt_fsr_debug_select(VkImageView *image_view, VkExtent2D *extent,
+bool vkpt_upscaler_debug_select(VkImageView *image_view, VkExtent2D *extent,
 	VkptTemporalDebugView *view, char *reason, size_t reason_size);
-int vkpt_fsr_requested_render_scale(void);
-bool vkpt_fsr_get_exact_render_extent(VkExtent2D display_extent,
+int vkpt_upscaler_requested_render_scale(void);
+bool vkpt_upscaler_get_exact_render_extent(VkExtent2D display_extent,
 	VkExtent2D *out_extent);
-bool vkpt_fsr_needs_upscale(void);
-uint32_t vkpt_fsr_jitter_phase_count(void);
-void vkpt_fsr_update_ubo(QVKUniformBuffer_t *ubo);
-VkResult vkpt_fsr_do(VkCommandBuffer cmd_buf);
-VkResult vkpt_fsr_final_blit(VkCommandBuffer cmd_buf, bool warp);
+bool vkpt_upscaler_needs_upscale(void);
+uint32_t vkpt_upscaler_jitter_phase_count(void);
+void vkpt_upscaler_update_ubo(QVKUniformBuffer_t *ubo);
+VkResult vkpt_upscaler_do(VkCommandBuffer cmd_buf);
+VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp);
 /* Called after Q2RTX's per-slot submission fence signals.  It releases FSR4
  * provider storage and, when built, FSR3 frame-generation imports. */
-void vkpt_fsr_retire(uint32_t frame_slot);
+void vkpt_upscaler_retire(uint32_t frame_slot);
 /* Analytical FSR3 Frame Generation is recorded after tone mapping.  The
  * presenter owns acquire/submit/present; this function only records OF/FI. */
-bool vkpt_fsr_frame_generation_is_ready(void);
-bool vkpt_fsr_frame_generation_prepare_present(void);
+bool vkpt_upscaler_frame_generation_is_ready(void);
+bool vkpt_upscaler_frame_generation_prepare_present(void);
 /* A reset dispatch seeds FI/OF history but must not inherit outstanding WSI
  * present waits from a preceding generated/real pair. */
-bool vkpt_fsr_frame_generation_reset_pending(void);
-void vkpt_fsr_frame_generation_publish_status(bool active, const char *reason);
-VkResult vkpt_fsr_frame_generation_record(VkCommandBuffer cmd_buf,
+bool vkpt_upscaler_frame_generation_reset_pending(void);
+void vkpt_upscaler_frame_generation_publish_status(bool active, const char *reason);
+VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
 	bool *out_generated_frame_safe);
 /* Called after Q2RTX's per-slot submission fence signals, so the SDK 2.3
  * frame generator may safely free its retained imported-image views. */
-void vkpt_fsr_frame_generation_retire(uint32_t frame_slot);
+void vkpt_upscaler_frame_generation_retire(uint32_t frame_slot);
 
 /* FSR4 v07 Vulkan provider public API.  The renderer supplies its FfxInterface
  * explicitly while creating a context; the provider then owns a copied view. */

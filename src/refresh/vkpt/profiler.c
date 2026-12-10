@@ -339,7 +339,7 @@ draw_profiler(int enable_asvgf)
 	PROFILER_DO(PROFILER_INTERLEAVE, 1);
 	PROFILER_DO(PROFILER_BLOOM, 1);
 	PROFILER_DO(PROFILER_TONE_MAPPING, 2);
-	if(vkpt_fsr_is_enabled())
+	if(vkpt_upscaler_is_enabled())
 	{
 		PROFILER_DO(PROFILER_FSR, 1);
 		PROFILER_DO(PROFILER_FRAME_GENERATION, 1);

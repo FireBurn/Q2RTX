@@ -26,24 +26,22 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "ffx_vk_fsr4_v07_assets.h"
 #ifdef VKPT_FSR3
 #include "ffx_vk_fsr3_3_1_5_bridge.h"
-#include "ffx_vk_sgsr2.h"
-#include "ffx_vk_nis.h"
 #endif
 #include <math.h>
 
 /*
-    FidelityFX temporal upscaler integration
-    =========================================
+    Temporal & Spatial Upscaler Integration
+    ========================================
 
-    Replaces the old FSR1 EASU+RCAS spatial path with selectable native Vulkan
-    FSR3 or experimental INT8 FSR4 temporal reconstruction.
+    Selects among native Vulkan FSR3, FSR3 3.1.5, FSR4, XeSS, DLSS/d4r,
+    SGSR2, NIS, and Unified Auto via UniversalScalers-Vulkan.
 
     Signal path:
         Rendered frame (render resolution)
-          → provider (FSR3 or FSR4; Q2RTX TAA is bypassed)
+          → provider (Q2RTX TAA is bypassed when active)
           → VKPT_IMG_FSR_EASU_OUTPUT   (upscaled, display resolution)
           → copy to VKPT_IMG_TAA_OUTPUT for the existing post chain
-          → vkpt_final_blit()
+          → vkpt_upscaler_final_blit()
           → swapchain
 
     VKPT_IMG_FSR_RCAS_OUTPUT is reserved for source-v07 FSR4 recurrent state.
@@ -52,9 +50,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
     Cvars
     -----
-    flt_upscaler      0 = Q2RTX, 1 = FSR3 3.1.4, 2 = FSR4 v07 model family,
-                      3 = FSR3 3.1.5 public-SDK Vulkan experiment
-    flt_fsr_enable    deprecated alias that migrates to flt_upscaler 2
+    flt_upscaler      "off", "auto", "fsr314", "fsr315", "fsr4",
+                      "nis", "dlss", "xess", "sgsr2" (numeric IDs accepted)
+    flt_fsr_enable    deprecated alias that migrates to flt_upscaler fsr4
     flt_fsr_sharpness deprecated compatibility cvar; it has no effect
 
     Shader files expected in baseq2/fsr4_shaders/
@@ -96,18 +94,6 @@ static char             fsr4_unavailable_reason[128] =
  * per-slot fences instead of relying on an implicit pool rotation. */
 static uint64_t         fsr4_frame_ids[MAX_FRAMES_IN_FLIGHT];
 
-enum {
-    VKPT_UPSCALER_Q2RTX = 0,
-    VKPT_UPSCALER_FSR3 = 1,
-    VKPT_UPSCALER_FSR4 = 2,
-    VKPT_UPSCALER_FSR3_315 = 3,
-    VKPT_UPSCALER_XESS = 4,
-    VKPT_UPSCALER_DLSS = 5,
-    VKPT_UPSCALER_UNIFIED = 6,
-    VKPT_UPSCALER_SGSR2 = 7,
-    VKPT_UPSCALER_NIS = 8,
-};
-
 static int requested_fsr_quality(void);
 static const char *fsr4_requested_model(void);
 static int fsr4_requested_render_scale(void);
@@ -128,11 +114,6 @@ enum {
 };
 
 #ifdef VKPT_FSR3
-static FfxVkPortableUpscaleContext *fsr3_context = NULL;
-static bool fsr3_context_ok = false;
-static bool fsr3_reset_next = true;
-static uint32_t fsr3_ctx_dw = 0;
-static uint32_t fsr3_ctx_dh = 0;
 static FfxVkPortableFrameGenerationContext *fsr3_frame_generation_context = NULL;
 static bool fsr3_frame_generation_context_ok = false;
 static FfxVkFsr3_3_1_6FrameGenerationContext *fsr3_316_frame_generation_context = NULL;
@@ -174,29 +155,47 @@ static bool xess_reset_next = true;
 static uint32_t xess_ctx_dw = 0;
 static uint32_t xess_ctx_dh = 0;
 
-static FfxVkDlssCreateInfo dlss_create_info;
-static FfxVkDlssPipeline dlss_pipeline;
-static bool dlss_context_ok = false;
-static bool dlss_reset_next = true;
-static uint32_t dlss_ctx_dw = 0;
-static uint32_t dlss_ctx_dh = 0;
+enum {
+    VKPT_USR_SLOT_FSR3 = 0,
+    VKPT_USR_SLOT_DLSS = 1,
+    VKPT_USR_SLOT_UNIFIED = 2,
+    VKPT_USR_SLOT_SGSR2 = 3,
+    VKPT_USR_SLOT_NIS = 4,
+    VKPT_USR_SLOT_COUNT = 5
+};
 
-static FfxVkUnifiedSrContext unified_sr_context;
-static bool unified_sr_context_ok = false;
-static bool unified_sr_reset_next = true;
-static uint32_t unified_sr_ctx_dw = 0;
-static uint32_t unified_sr_ctx_dh = 0;
+typedef struct VkptUnifiedBackendSlot {
+    FfxVkUnifiedSrContext ctx;
+    bool ok;
+    bool reset_next;
+    uint32_t dw;
+    uint32_t dh;
+} VkptUnifiedBackendSlot;
 
-static FfxVkSgsr2Context *sgsr2_context = NULL;
-static bool sgsr2_context_ok = false;
-static bool sgsr2_reset_next = true;
-static uint32_t sgsr2_ctx_dw = 0;
-static uint32_t sgsr2_ctx_dh = 0;
+typedef struct VkptUnifiedSlotDesc {
+    int slot;
+    int catalog_id;
+    const char *label;
+} VkptUnifiedSlotDesc;
 
-static FfxVkNisContext *nis_context = NULL;
-static bool nis_context_ok = false;
-static uint32_t nis_ctx_dw = 0;
-static uint32_t nis_ctx_dh = 0;
+static const VkptUnifiedSlotDesc vkpt_usr_descs[VKPT_USR_SLOT_COUNT] = {
+    { VKPT_USR_SLOT_FSR3,    FFX_VK_SCALER_FSR3_1_4,      "FSR3 3.1.4" },
+    { VKPT_USR_SLOT_DLSS,    FFX_VK_SCALER_NVIDIA_DLSS,   "DLSS / d4r" },
+    { VKPT_USR_SLOT_UNIFIED, FFX_VK_SCALER_UNIFIED_AUTO,  "Unified SR" },
+    { VKPT_USR_SLOT_SGSR2,   FFX_VK_SCALER_QUALCOMM_SGSR2,"SGSR 2" },
+    { VKPT_USR_SLOT_NIS,     FFX_VK_SCALER_NVIDIA_NIS,    "NIS" },
+};
+
+static VkptUnifiedBackendSlot usr_slots[VKPT_USR_SLOT_COUNT];
+
+static int usr_slot_for_provider(int provider)
+{
+    for (int i = 0; i < VKPT_USR_SLOT_COUNT; ++i) {
+        if (vkpt_usr_descs[i].catalog_id == provider)
+            return vkpt_usr_descs[i].slot;
+    }
+    return -1;
+}
 
 static FfxVkRayRegenerationPipeline rr_pipeline;
 static bool rr_context_ok = false;
@@ -917,23 +916,26 @@ static VkResult fsr4_recreate_context(void)
 
 /* ── vkpt public API ─────────────────────────────────────────────────────── */
 
-static int requested_upscaler(void)
+static FfxVkMasterScalerId requested_upscaler(void)
 {
-    int requested = cvar_flt_upscaler ? cvar_flt_upscaler->integer : 0;
+    FfxVkMasterScalerId requested = cvar_flt_upscaler
+        ? ffxVkScalerKeyToId(cvar_flt_upscaler->string)
+        : FFX_VK_SCALER_OFF;
 
-    if (requested >= VKPT_UPSCALER_FSR3 && requested <= VKPT_UPSCALER_NIS)
+    if (requested != FFX_VK_SCALER_OFF)
         return requested;
     /* flt_fsr_enable is retained as a migration/console alias for the old
-     * prototype.  The new provider cvar takes precedence whenever nonzero. */
+     * prototype.  The new provider cvar takes precedence whenever non-Off. */
     if (cvar_flt_fsr_enable && cvar_flt_fsr_enable->integer != 0)
-        return VKPT_UPSCALER_FSR4;
-    return VKPT_UPSCALER_Q2RTX;
+        return FFX_VK_SCALER_FSR4_NEURAL;
+    return FFX_VK_SCALER_OFF;
 }
 
 static int requested_fsr_quality(void)
 {
     int quality = cvar_flt_fsr_quality
-        ? cvar_flt_fsr_quality->integer
+        ? ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_QUALITY,
+            cvar_flt_fsr_quality->string)
         : VKPT_FSR_QUALITY_PERFORMANCE;
     return Q_clip(quality, VKPT_FSR_QUALITY_NATIVE_AA,
                   VKPT_FSR_QUALITY_ULTRA_PERFORMANCE);
@@ -1056,12 +1058,12 @@ static bool xess_ensure_model_blob(FfxVkXeSSRecoveredModel *out_model)
 }
 #endif
 
-bool vkpt_fsr_get_exact_render_extent(VkExtent2D display_extent, VkExtent2D *out_extent)
+bool vkpt_upscaler_get_exact_render_extent(VkExtent2D display_extent, VkExtent2D *out_extent)
 {
     if (!out_extent || !display_extent.width || !display_extent.height)
         return false;
 #ifdef VKPT_FSR3
-    if (requested_upscaler() == VKPT_UPSCALER_XESS &&
+    if (requested_upscaler() == FFX_VK_SCALER_INTEL_XESS &&
         xess_recovered_device_is_capable()) {
         FfxVkXeSSReplayExtent replay_extent;
         int quality = requested_fsr_quality();
@@ -1076,17 +1078,24 @@ bool vkpt_fsr_get_exact_render_extent(VkExtent2D display_extent, VkExtent2D *out
     return false;
 }
 
-int vkpt_fsr_requested_render_scale(void)
+bool vkpt_upscaler_uses_unified_drs(void)
+{
+    return requested_upscaler() == FFX_VK_SCALER_UNIFIED_AUTO;
+}
+
+int vkpt_upscaler_requested_render_scale(void)
 {
     switch (requested_upscaler()) {
-    case VKPT_UPSCALER_FSR3: return fsr3_requested_render_scale();
-    case VKPT_UPSCALER_FSR3_315: return fsr3_requested_render_scale();
-    case VKPT_UPSCALER_FSR4: return fsr4_requested_render_scale();
-    case VKPT_UPSCALER_XESS: return fsr3_requested_render_scale();
-    case VKPT_UPSCALER_DLSS: return fsr3_requested_render_scale();
-    case VKPT_UPSCALER_SGSR2: return fsr3_requested_render_scale();
-    case VKPT_UPSCALER_NIS: return fsr3_requested_render_scale();
-    case VKPT_UPSCALER_UNIFIED:
+    case FFX_VK_SCALER_FSR3_1_4:
+    case FFX_VK_SCALER_FSR3_1_5:
+    case FFX_VK_SCALER_INTEL_XESS:
+    case FFX_VK_SCALER_NVIDIA_DLSS:
+    case FFX_VK_SCALER_QUALCOMM_SGSR2:
+    case FFX_VK_SCALER_NVIDIA_NIS:
+        return fsr3_requested_render_scale();
+    case FFX_VK_SCALER_FSR4_NEURAL:
+        return fsr4_requested_render_scale();
+    case FFX_VK_SCALER_UNIFIED_AUTO:
         if (fsr4_dynamic_resolution_requested() || (cvar_drs_enable && cvar_drs_enable->integer))
             return 0;
         return fsr3_requested_render_scale();
@@ -1110,10 +1119,7 @@ static bool upscaler_frame_is_eligible(int provider)
     /* Providers use standard temporal render ratios. FSR4 selects a distinct
      * trained INT8 graph for each; it must never be dispatched at a ratio
      * belonging to another graph. */
-    if (provider == VKPT_UPSCALER_FSR3 || provider == VKPT_UPSCALER_FSR3_315 ||
-        provider == VKPT_UPSCALER_XESS || provider == VKPT_UPSCALER_DLSS ||
-        provider == VKPT_UPSCALER_UNIFIED || provider == VKPT_UPSCALER_SGSR2 ||
-        provider == VKPT_UPSCALER_NIS)
+    if (provider != FFX_VK_SCALER_FSR4_NEURAL)
         return true;
     if (fsr4_dynamic_resolution_requested())
         return true;
@@ -1304,76 +1310,6 @@ static VkResult fsr3_315_create_context(void)
     return VK_SUCCESS;
 }
 
-static void fsr3_destroy_context(void)
-{
-    if (fsr3_context) {
-        /* Most callers have already drained the device (swapchain/pipeline
-         * rebuild), but a display extent can also change during startup while
-         * the previous context's command buffers are still retiring.  The
-         * portable context owns image views referenced by those descriptors;
-         * make teardown safe at the ownership boundary.  This is only on
-         * context destruction, never on a normal FSR3 dispatch. */
-        _VK(vkDeviceWaitIdle(qvk.device));
-        FfxVkPortableResult result =
-            ffxVkPortableUpscaleContextDestroy(fsr3_context);
-        if (result != FFX_VK_PORTABLE_OK)
-            Com_WPrintf("FSR3: context destruction failed (%d)\n", (int)result);
-    }
-    fsr3_context = NULL;
-    fsr3_context_ok = false;
-    fsr3_ctx_dw = fsr3_ctx_dh = 0;
-    fsr3_reset_next = true;
-}
-
-static VkResult fsr3_create_context(void)
-{
-    FfxVkPortableDeviceInfo device_info;
-    FfxVkPortableUpscaleCreateInfo create_info;
-    FfxVkPortableResult result;
-
-    fsr3_destroy_context();
-    if (!qvk.extent_unscaled.width || !qvk.extent_unscaled.height)
-        return VK_ERROR_INITIALIZATION_FAILED;
-
-    fsr3_fill_device_info(&device_info);
-
-    memset(&create_info, 0, sizeof(create_info));
-    create_info.structSize = sizeof(create_info);
-    /* The upscaler receives pre-tone-map FLAT_COLOR, not the presentation
-     * surface. Its value scale is linear HDR irrespective of SDR/HDR output. */
-    /* The current SDK 3.1.5 fallback reports exposure as a required input
-     * unless the provider owns its automatic-exposure graph. Q2RTX does not
-     * have a separate sampled 1x1 exposure texture for FSR3, so enable the
-     * portable implementation's exact internal auto-exposure path instead of
-     * passing a null resource and relying on a provider-specific identity
-     * fallback. */
-    create_info.flags = FFX_VK_PORTABLE_CONTEXT_HDR_COLOR_INPUT |
-        FFX_VK_PORTABLE_CONTEXT_AUTO_EXPOSURE;
-    if (qvk.enable_validation)
-        create_info.flags |= FFX_VK_PORTABLE_CONTEXT_DEBUG_CHECKING;
-    create_info.maxRenderSize.width = qvk.extent_unscaled.width;
-    create_info.maxRenderSize.height = qvk.extent_unscaled.height;
-    create_info.maxOutputSize = create_info.maxRenderSize;
-
-    result = ffxVkPortableUpscaleContextCreate(
-        &device_info, &create_info, &fsr3_context);
-    if (result != FFX_VK_PORTABLE_OK) {
-        Com_WPrintf("FSR3: native Vulkan 3.1.4 context unavailable (%d); "
-                    "using fallback.\n", (int)result);
-        fsr3_context = NULL;
-        return result == FFX_VK_PORTABLE_ERROR_OUT_OF_MEMORY
-            ? VK_ERROR_OUT_OF_DEVICE_MEMORY : VK_ERROR_FEATURE_NOT_PRESENT;
-    }
-
-    fsr3_context_ok = true;
-    fsr3_reset_next = true;
-    fsr3_ctx_dw = qvk.extent_unscaled.width;
-    fsr3_ctx_dh = qvk.extent_unscaled.height;
-    Com_Printf("FSR3: native Vulkan upscaler 3.1.4 ready (max %ux%u).\n",
-               fsr3_ctx_dw, fsr3_ctx_dh);
-    return VK_SUCCESS;
-}
-
 static void fsr3_destroy_frame_generation_context(void)
 {
     if (fsr3_frame_generation_context || fsr3_316_frame_generation_context) {
@@ -1482,22 +1418,13 @@ static VkResult fsr3_create_frame_generation_context(void)
     return VK_SUCCESS;
 }
 
-static bool fsr3_is_enabled(void)
-{
-    return requested_upscaler() == VKPT_UPSCALER_FSR3 &&
-           fsr3_context_ok && fsr3_context &&
-           fsr3_ctx_dw == qvk.extent_unscaled.width &&
-           fsr3_ctx_dh == qvk.extent_unscaled.height &&
-           upscaler_frame_is_eligible(VKPT_UPSCALER_FSR3);
-}
-
 static bool fsr3_315_is_enabled(void)
 {
-    return requested_upscaler() == VKPT_UPSCALER_FSR3_315 &&
+    return (int)requested_upscaler() == FFX_VK_SCALER_FSR3_1_5 &&
            fsr3_315_context_ok && fsr3_315_context &&
            fsr3_315_ctx_dw == qvk.extent_unscaled.width &&
            fsr3_315_ctx_dh == qvk.extent_unscaled.height &&
-           upscaler_frame_is_eligible(VKPT_UPSCALER_FSR3_315);
+           upscaler_frame_is_eligible(FFX_VK_SCALER_FSR3_1_5);
 }
 
 static void xess_destroy_context(void)
@@ -1618,120 +1545,50 @@ static VkResult xess_create_context(void)
     return VK_SUCCESS;
 }
 
-static void dlss_destroy_context(void)
+static FfxVkQualityPreset requested_unified_quality_preset(void)
 {
-    if (dlss_pipeline.pipeline != VK_NULL_HANDLE) {
-        ffxVkDlssDestroyPipeline(qvk.device, &dlss_pipeline);
-    }
-    memset(&dlss_create_info, 0, sizeof(dlss_create_info));
-    dlss_context_ok = false;
-    dlss_ctx_dw = dlss_ctx_dh = 0;
-    dlss_reset_next = true;
-}
-
-static VkResult dlss_create_context(void)
-{
-    dlss_destroy_context();
-    if (!qvk.extent_unscaled.width || !qvk.extent_unscaled.height)
-        return VK_ERROR_INITIALIZATION_FAILED;
-
-    memset(&dlss_create_info, 0, sizeof(dlss_create_info));
-    dlss_create_info.structSize = sizeof(FfxVkDlssCreateInfo);
-    dlss_create_info.contractVersion = FFX_VK_DLSS_CONTRACT_VERSION;
-    dlss_create_info.model = FFX_VK_DLSS_MODEL_4_SWIN_K;
-
+    if (fsr4_dynamic_resolution_requested() || (cvar_drs_enable && cvar_drs_enable->integer))
+        return FFX_VK_QUALITY_PRESET_DRS;
     switch (requested_fsr_quality()) {
     case VKPT_FSR_QUALITY_NATIVE_AA:
-        dlss_create_info.preset = FFX_VK_DLSS_PRESET_DLAA;
-        break;
+        return FFX_VK_QUALITY_PRESET_NATIVE;
     case VKPT_FSR_QUALITY_QUALITY:
-        dlss_create_info.preset = FFX_VK_DLSS_PRESET_QUALITY;
-        break;
+        return FFX_VK_QUALITY_PRESET_QUALITY;
     case VKPT_FSR_QUALITY_BALANCED:
-        dlss_create_info.preset = FFX_VK_DLSS_PRESET_BALANCED;
-        break;
+        return FFX_VK_QUALITY_PRESET_BALANCED;
     case VKPT_FSR_QUALITY_PERFORMANCE:
-        dlss_create_info.preset = FFX_VK_DLSS_PRESET_PERFORMANCE;
-        break;
+        return FFX_VK_QUALITY_PRESET_PERFORMANCE;
     case VKPT_FSR_QUALITY_ULTRA_PERFORMANCE:
-        dlss_create_info.preset = FFX_VK_DLSS_PRESET_ULTRA_PERFORMANCE;
-        break;
+        return FFX_VK_QUALITY_PRESET_ULTRA_PERFORMANCE;
     default:
-        dlss_create_info.preset = FFX_VK_DLSS_PRESET_PERFORMANCE;
-        break;
+        return FFX_VK_QUALITY_PRESET_PERFORMANCE;
     }
-
-    VkPhysicalDeviceProperties props;
-    memset(&props, 0, sizeof(props));
-    vkGetPhysicalDeviceProperties(qvk.physical_device, &props);
-    if (props.vendorID == FFX_VK_VENDOR_NVIDIA) {
-        dlss_create_info.gpuArch = FFX_VK_DLSS_ARCH_NVIDIA_TENSOR;
-    } else if (props.vendorID == FFX_VK_VENDOR_AMD) {
-        dlss_create_info.gpuArch = FFX_VK_DLSS_ARCH_RDNA3;
-        dlss_create_info.flags |= FFX_VK_DLSS_FLAG_NATIVE_SWIN_ENCODERS;
-    } else {
-        dlss_create_info.gpuArch = FFX_VK_DLSS_ARCH_GENERIC_VULKAN;
-    }
-
-    dlss_create_info.flags |= FFX_VK_DLSS_FLAG_AUTO_EXPOSURE | FFX_VK_DLSS_FLAG_HDR_INPUT;
-    dlss_create_info.maxRenderSize = (FfxVkPortableExtent2D){ qvk.extent_unscaled.width, qvk.extent_unscaled.height };
-    dlss_create_info.displaySize = (FfxVkPortableExtent2D){ qvk.extent_unscaled.width, qvk.extent_unscaled.height };
-
-    void *model_data = NULL;
-    size_t model_size = 0;
-    if (load_dlss_model_asset("dlss_k.bin", &model_data, &model_size)) {
-        dlss_create_info.modelContainerData = model_data;
-        dlss_create_info.modelContainerSizeBytes = model_size;
-    }
-
-    uint64_t issues = 0;
-    FfxVkPortableResult result = ffxVkDlssValidateCreateInfo(&dlss_create_info, &issues);
-    if (result != FFX_VK_PORTABLE_OK || issues != 0) {
-        if (model_data)
-            Z_Free(model_data);
-        Com_WPrintf("DLSS: create info validation failed (%d, 0x%llx); using fallback.\n",
-                    (int)result, (unsigned long long)issues);
-        return VK_ERROR_FEATURE_NOT_PRESENT;
-    }
-
-    FfxVkPortableResult pres = ffxVkDlssCreatePipeline(qvk.device, &dlss_pipeline);
-    if (pres != FFX_VK_PORTABLE_OK) {
-        if (model_data)
-            Z_Free(model_data);
-        Com_WPrintf("DLSS: compute pipeline creation failed (%d); using fallback.\n", (int)pres);
-        return VK_ERROR_FEATURE_NOT_PRESENT;
-    }
-
-    if (model_data && model_size > 0) {
-        (void)ffxVkDlssPipelineSetModel(&dlss_pipeline, model_data, model_size);
-        Com_Printf("DLSS / d4r: bound pre-trained Model K container (%zu bytes).\n", model_size);
-        Z_Free(model_data);
-    }
-
-    dlss_context_ok = true;
-    dlss_reset_next = true;
-    dlss_ctx_dw = qvk.extent_unscaled.width;
-    dlss_ctx_dh = qvk.extent_unscaled.height;
-    Com_Printf("DLSS / d4r: native Vulkan upscaler ready (max %ux%u, arch %u, neural multi-pass %s).\n",
-               dlss_ctx_dw, dlss_ctx_dh, (unsigned int)dlss_create_info.gpuArch,
-               dlss_pipeline.multiPassAvailable ? "available" : "single-pass");
-    return VK_SUCCESS;
 }
 
-static void unified_sr_destroy_context(void)
+static void unified_slot_destroy(int slot_idx)
 {
-    if (unified_sr_context.initialized) {
-        ffxVkUnifiedSrDestroy(&unified_sr_context);
+    if (slot_idx < 0 || slot_idx >= VKPT_USR_SLOT_COUNT)
+        return;
+    VkptUnifiedBackendSlot *slot = &usr_slots[slot_idx];
+    if (slot->ctx.initialized) {
+        if (slot->ctx.backendContext != NULL && qvk.device != VK_NULL_HANDLE)
+            _VK(vkDeviceWaitIdle(qvk.device));
+        ffxVkUnifiedSrDestroy(&slot->ctx);
     }
-    memset(&unified_sr_context, 0, sizeof(unified_sr_context));
-    unified_sr_context_ok = false;
-    unified_sr_ctx_dw = unified_sr_ctx_dh = 0;
-    unified_sr_reset_next = true;
+    memset(&slot->ctx, 0, sizeof(slot->ctx));
+    slot->ok = false;
+    slot->dw = slot->dh = 0;
+    slot->reset_next = true;
 }
 
-static VkResult unified_sr_create_context(void)
+static VkResult unified_slot_create(int slot_idx)
 {
-    unified_sr_destroy_context();
+    if (slot_idx < 0 || slot_idx >= VKPT_USR_SLOT_COUNT)
+        return VK_ERROR_INITIALIZATION_FAILED;
+
+    const VkptUnifiedSlotDesc *desc = &vkpt_usr_descs[slot_idx];
+    VkptUnifiedBackendSlot *slot = &usr_slots[slot_idx];
+    unified_slot_destroy(slot_idx);
     if (!qvk.extent_unscaled.width || !qvk.extent_unscaled.height)
         return VK_ERROR_INITIALIZATION_FAILED;
 
@@ -1741,136 +1598,58 @@ static VkResult unified_sr_create_context(void)
     create_info.version = FFX_VK_UNIFIED_SR_VERSION;
     create_info.device = qvk.device;
     create_info.physicalDevice = qvk.physical_device;
-    create_info.preferredUpscaler = FFX_VK_UPSCALER_AUTO;
-
-    if (fsr4_dynamic_resolution_requested() || (cvar_drs_enable && cvar_drs_enable->integer)) {
-        create_info.quality = FFX_VK_QUALITY_PRESET_DRS;
-    } else {
-        switch (requested_fsr_quality()) {
-        case VKPT_FSR_QUALITY_NATIVE_AA:
-            create_info.quality = FFX_VK_QUALITY_PRESET_NATIVE;
-            break;
-        case VKPT_FSR_QUALITY_QUALITY:
-            create_info.quality = FFX_VK_QUALITY_PRESET_QUALITY;
-            break;
-        case VKPT_FSR_QUALITY_BALANCED:
-            create_info.quality = FFX_VK_QUALITY_PRESET_BALANCED;
-            break;
-        case VKPT_FSR_QUALITY_PERFORMANCE:
-            create_info.quality = FFX_VK_QUALITY_PRESET_PERFORMANCE;
-            break;
-        case VKPT_FSR_QUALITY_ULTRA_PERFORMANCE:
-            create_info.quality = FFX_VK_QUALITY_PRESET_ULTRA_PERFORMANCE;
-            break;
-        default:
-            create_info.quality = FFX_VK_QUALITY_PRESET_PERFORMANCE;
-            break;
-        }
-    }
-
+    create_info.preferredUpscaler = ffxVkUnifiedSrUpscalerFromMasterId(desc->catalog_id);
+    create_info.quality = requested_unified_quality_preset();
     create_info.maxInputExtent = qvk.extent_unscaled;
     create_info.maxOutputExtent = qvk.extent_unscaled;
+    if (desc->catalog_id != FFX_VK_SCALER_UNIFIED_AUTO)
+        create_info.flags |= FFX_VK_UNIFIED_SR_FLAG_STRICT_BACKEND;
+    if (qvk.enable_validation)
+        create_info.flags |= FFX_VK_UNIFIED_SR_FLAG_DEBUG_CHECKING;
+    fsr3_fill_device_info(&create_info.deviceInfo);
+    create_info.hdrLinear = VK_TRUE;
+    create_info.depthInverted = VK_FALSE;
 
-    VkResult result = ffxVkUnifiedSrCreate(&unified_sr_context, &create_info);
+    void *model_data = NULL;
+    size_t model_size = 0;
+    if (slot_idx == VKPT_USR_SLOT_DLSS &&
+        load_dlss_model_asset("dlss_k.bin", &model_data, &model_size)) {
+        create_info.dlssModelData = model_data;
+        create_info.dlssModelSizeBytes = model_size;
+    }
+
+    VkResult result = ffxVkUnifiedSrCreate(&slot->ctx, &create_info);
+    if (model_data) {
+        if (result == VK_SUCCESS && slot->ctx.dlssPipeline.hasPretrainedWeights) {
+            Com_Printf("DLSS / d4r: bound pre-trained Model K container (%zu bytes).\n",
+                       model_size);
+        }
+        Z_Free(model_data);
+    }
     if (result != VK_SUCCESS) {
-        Com_WPrintf("Unified SR: context creation failed (%d); using fallback.\n", (int)result);
+        Com_WPrintf("%s: context creation failed (%d); using fallback.\n",
+                    desc->label, (int)result);
         return result;
     }
 
     const char *readiness_reason = NULL;
-    result = ffxVkUnifiedSrGetReadiness(&unified_sr_context, &readiness_reason);
+    result = ffxVkUnifiedSrGetReadiness(&slot->ctx, &readiness_reason);
     if (result != VK_SUCCESS) {
-        Com_WPrintf("Unified SR: %s; using fallback.\n", readiness_reason);
+        Com_WPrintf("%s: %s; using fallback.\n",
+                    desc->label, readiness_reason ? readiness_reason : "unavailable");
         return result;
     }
 
-    unified_sr_context_ok = true;
-    unified_sr_reset_next = true;
-    unified_sr_ctx_dw = qvk.extent_unscaled.width;
-    unified_sr_ctx_dh = qvk.extent_unscaled.height;
-    Com_Printf("Unified SR: auto-selected %s for GPU %s (%s, max %ux%u).\n",
-               ffxVkUnifiedSrGetUpscalerName(unified_sr_context.activeUpscaler),
-               unified_sr_context.capabilities.deviceName,
-               ffxVkUnifiedSrGetGpuTierName(unified_sr_context.capabilities.tier),
-               unified_sr_ctx_dw, unified_sr_ctx_dh);
-    return VK_SUCCESS;
-}
-
-static void sgsr2_destroy_context(void)
-{
-    if (sgsr2_context) {
-        ffxVkSgsr2Destroy(sgsr2_context);
-        sgsr2_context = NULL;
-    }
-    sgsr2_context_ok = false;
-    sgsr2_ctx_dw = sgsr2_ctx_dh = 0;
-    sgsr2_reset_next = true;
-}
-
-static VkResult sgsr2_create_context(void)
-{
-    sgsr2_destroy_context();
-    if (!qvk.extent_unscaled.width || !qvk.extent_unscaled.height)
-        return VK_ERROR_INITIALIZATION_FAILED;
-
-    FfxVkSgsr2CreateInfo create_info;
-    memset(&create_info, 0, sizeof(create_info));
-    create_info.structSize = sizeof(create_info);
-    fsr3_fill_device_info(&create_info.deviceInfo);
-    create_info.maxRenderSize = (FfxVkPortableExtent2D){ qvk.extent_unscaled.width, qvk.extent_unscaled.height };
-    create_info.maxDisplaySize = (FfxVkPortableExtent2D){ qvk.extent_unscaled.width, qvk.extent_unscaled.height };
-    create_info.depthInverted = VK_FALSE;
-
-    FfxVkPortableResult res = ffxVkSgsr2Create(&create_info, &sgsr2_context);
-    if (res != FFX_VK_PORTABLE_OK || !sgsr2_context) {
-        Com_WPrintf("SGSR 2: context creation failed (%d).\n", (int)res);
-        return VK_ERROR_FEATURE_NOT_PRESENT;
-    }
-
-    sgsr2_context_ok = true;
-    sgsr2_reset_next = true;
-    sgsr2_ctx_dw = qvk.extent_unscaled.width;
-    sgsr2_ctx_dh = qvk.extent_unscaled.height;
-    Com_Printf("SGSR 2: Qualcomm 2-pass temporal compute upscaler ready (max %ux%u).\n",
-               sgsr2_ctx_dw, sgsr2_ctx_dh);
-    return VK_SUCCESS;
-}
-
-static void nis_destroy_context(void)
-{
-    if (nis_context) {
-        ffxVkNisDestroy(nis_context);
-        nis_context = NULL;
-    }
-    nis_context_ok = false;
-    nis_ctx_dw = nis_ctx_dh = 0;
-}
-
-static VkResult nis_create_context(void)
-{
-    nis_destroy_context();
-    if (!qvk.extent_unscaled.width || !qvk.extent_unscaled.height)
-        return VK_ERROR_INITIALIZATION_FAILED;
-
-    FfxVkNisCreateInfo create_info;
-    memset(&create_info, 0, sizeof(create_info));
-    create_info.structSize = sizeof(create_info);
-    fsr3_fill_device_info(&create_info.deviceInfo);
-    create_info.maxRenderSize = (FfxVkPortableExtent2D){ qvk.extent_unscaled.width, qvk.extent_unscaled.height };
-    create_info.maxDisplaySize = (FfxVkPortableExtent2D){ qvk.extent_unscaled.width, qvk.extent_unscaled.height };
-    create_info.hdrLinear = VK_TRUE;
-
-    FfxVkPortableResult res = ffxVkNisCreate(&create_info, &nis_context);
-    if (res != FFX_VK_PORTABLE_OK || !nis_context) {
-        Com_WPrintf("NIS: context creation failed (%d).\n", (int)res);
-        return VK_ERROR_FEATURE_NOT_PRESENT;
-    }
-
-    nis_context_ok = true;
-    nis_ctx_dw = qvk.extent_unscaled.width;
-    nis_ctx_dh = qvk.extent_unscaled.height;
-    Com_Printf("NIS: NVIDIA Image Scaling v1.0.3 spatial upscaler ready (max %ux%u).\n",
-               nis_ctx_dw, nis_ctx_dh);
+    slot->ok = true;
+    slot->reset_next = true;
+    slot->dw = qvk.extent_unscaled.width;
+    slot->dh = qvk.extent_unscaled.height;
+    Com_Printf("%s: ready via %s for GPU %s (%s, max %ux%u).\n",
+               desc->label,
+               ffxVkUnifiedSrGetUpscalerName(slot->ctx.activeUpscaler),
+               slot->ctx.capabilities.deviceName,
+               ffxVkUnifiedSrGetGpuTierName(slot->ctx.capabilities.tier),
+               slot->dw, slot->dh);
     return VK_SUCCESS;
 }
 
@@ -1901,57 +1680,35 @@ static VkResult rayregeneration_create_context(void)
 
 static bool xess_is_enabled(void)
 {
-    return requested_upscaler() == VKPT_UPSCALER_XESS &&
+    return (int)requested_upscaler() == FFX_VK_SCALER_INTEL_XESS &&
            xess_context_ok &&
            xess_ctx_dw == qvk.extent_unscaled.width &&
            xess_ctx_dh == qvk.extent_unscaled.height &&
-           upscaler_frame_is_eligible(VKPT_UPSCALER_XESS);
+           upscaler_frame_is_eligible(FFX_VK_SCALER_INTEL_XESS);
 }
 
-static bool dlss_is_enabled(void)
+static bool unified_slot_is_enabled(int provider)
 {
-    return requested_upscaler() == VKPT_UPSCALER_DLSS &&
-           dlss_context_ok &&
-           dlss_ctx_dw == qvk.extent_unscaled.width &&
-           dlss_ctx_dh == qvk.extent_unscaled.height &&
-           upscaler_frame_is_eligible(VKPT_UPSCALER_DLSS);
-}
-
-static bool unified_sr_is_enabled(void)
-{
-    return requested_upscaler() == VKPT_UPSCALER_UNIFIED &&
-           unified_sr_context_ok &&
-           unified_sr_ctx_dw == qvk.extent_unscaled.width &&
-           unified_sr_ctx_dh == qvk.extent_unscaled.height &&
-           upscaler_frame_is_eligible(VKPT_UPSCALER_UNIFIED);
-}
-
-static bool sgsr2_is_enabled(void)
-{
-    return requested_upscaler() == VKPT_UPSCALER_SGSR2 &&
-           sgsr2_context_ok &&
-           sgsr2_ctx_dw == qvk.extent_unscaled.width &&
-           sgsr2_ctx_dh == qvk.extent_unscaled.height &&
-           upscaler_frame_is_eligible(VKPT_UPSCALER_SGSR2);
-}
-
-static bool nis_is_enabled(void)
-{
-    return requested_upscaler() == VKPT_UPSCALER_NIS &&
-           nis_context_ok &&
-           nis_ctx_dw == qvk.extent_unscaled.width &&
-           nis_ctx_dh == qvk.extent_unscaled.height &&
-           upscaler_frame_is_eligible(VKPT_UPSCALER_NIS);
+    const int slot_idx = usr_slot_for_provider(provider);
+    if (slot_idx < 0)
+        return false;
+    const VkptUnifiedBackendSlot *slot = &usr_slots[slot_idx];
+    return (int)requested_upscaler() == provider &&
+           slot->ok &&
+           slot->dw == qvk.extent_unscaled.width &&
+           slot->dh == qvk.extent_unscaled.height &&
+           upscaler_frame_is_eligible(provider);
 }
 #endif
 
 static bool fsr4_is_enabled(void)
 {
-    const int req = requested_upscaler();
-    if (req != VKPT_UPSCALER_FSR4
+    const int req = (int)requested_upscaler();
+    if (req != FFX_VK_SCALER_FSR4_NEURAL
 #ifdef VKPT_FSR3
-        && !(req == VKPT_UPSCALER_UNIFIED && unified_sr_context_ok &&
-             unified_sr_context.activeUpscaler == FFX_VK_UPSCALER_FSR4)
+        && !(req == FFX_VK_SCALER_UNIFIED_AUTO &&
+             usr_slots[VKPT_USR_SLOT_UNIFIED].ok &&
+             usr_slots[VKPT_USR_SLOT_UNIFIED].ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4)
 #endif
     )
         return false;
@@ -1963,7 +1720,7 @@ static bool fsr4_is_enabled(void)
         return false;
     if (strcmp(fsr4_shader_model, fsr4_requested_model()) != 0)
         return false;
-    return upscaler_frame_is_eligible(VKPT_UPSCALER_FSR4);
+    return upscaler_frame_is_eligible(FFX_VK_SCALER_FSR4_NEURAL);
 }
 
 static void publish_scaler_availability(void)
@@ -1971,28 +1728,24 @@ static void publish_scaler_availability(void)
     unsigned ready = 1u << FFX_VK_SCALER_OFF;
     const char *reasons[FFX_VK_SCALER_COUNT] = { 0 };
 #ifdef VKPT_FSR3
-    if (fsr3_context_ok && fsr3_context)
-        ready |= 1u << FFX_VK_SCALER_FSR3_1_4;
     if (fsr3_315_context_ok && fsr3_315_context)
         ready |= 1u << FFX_VK_SCALER_FSR3_1_5;
     if ((xess_recovered_ok && xess_recovered_context) ||
         (xess_context_ok && xess_pipeline.pipeline))
         ready |= 1u << FFX_VK_SCALER_INTEL_XESS;
-    if (dlss_context_ok && dlss_pipeline.pipeline)
-        ready |= 1u << FFX_VK_SCALER_NVIDIA_DLSS;
-    if (sgsr2_context_ok && sgsr2_context)
-        ready |= 1u << FFX_VK_SCALER_QUALCOMM_SGSR2;
-    if (nis_context_ok && nis_context)
-        ready |= 1u << FFX_VK_SCALER_NVIDIA_NIS;
-    if (unified_sr_context_ok &&
-        (ffxVkUnifiedSrGetReadiness(&unified_sr_context, NULL) == VK_SUCCESS ||
-         (unified_sr_context.activeUpscaler == FFX_VK_UPSCALER_FSR4 &&
-          fsr4_backend_ok && fsr4_context_ok &&
-          fsr4_output_extent_supported(qvk.extent_unscaled))))
-        ready |= 1u << FFX_VK_SCALER_UNIFIED_AUTO;
-    else
-        (void)ffxVkUnifiedSrGetReadiness(&unified_sr_context,
-            &reasons[FFX_VK_SCALER_UNIFIED_AUTO]);
+    for (int i = 0; i < VKPT_USR_SLOT_COUNT; ++i) {
+        const VkptUnifiedSlotDesc *desc = &vkpt_usr_descs[i];
+        const VkptUnifiedBackendSlot *slot = &usr_slots[i];
+        const bool fsr4_via_unified = (i == VKPT_USR_SLOT_UNIFIED &&
+            slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4 &&
+            fsr4_backend_ok && fsr4_context_ok &&
+            fsr4_output_extent_supported(qvk.extent_unscaled));
+        if (slot->ok && (ffxVkUnifiedSrGetReadiness(&slot->ctx, NULL) == VK_SUCCESS || fsr4_via_unified)) {
+            ready |= 1u << desc->catalog_id;
+        } else {
+            (void)ffxVkUnifiedSrGetReadiness(&slot->ctx, &reasons[desc->catalog_id]);
+        }
+    }
 #endif
     if (fsr4_backend_ok && fsr4_context_ok &&
         fsr4_output_extent_supported(qvk.extent_unscaled))
@@ -2031,9 +1784,7 @@ static void publish_upscaler_status(int active, const char *reason)
     if (!cvar_flt_upscaler_active || !cvar_flt_upscaler_reason)
         return;
     if (active != last_active || strcmp(reason, last_reason) != 0) {
-        char active_text[8];
-        Q_snprintf(active_text, sizeof(active_text), "%d", active);
-        Cvar_SetByVar(cvar_flt_upscaler_active, active_text, FROM_CODE);
+        Cvar_SetByVar(cvar_flt_upscaler_active, ffxVkScalerIdToKey(active), FROM_CODE);
         Cvar_SetByVar(cvar_flt_upscaler_reason, reason, FROM_CODE);
         Com_Printf("Upscaler: %s\n", reason);
         last_active = active;
@@ -2043,10 +1794,10 @@ static void publish_upscaler_status(int active, const char *reason)
 
 static bool resolve_upscaler(int *active, const char **reason)
 {
-    const int requested = requested_upscaler();
+    const int requested = (int)requested_upscaler();
 
-    *active = VKPT_UPSCALER_Q2RTX;
-    if (requested == VKPT_UPSCALER_Q2RTX) {
+    *active = FFX_VK_SCALER_OFF;
+    if (requested == FFX_VK_SCALER_OFF) {
         *reason = "Q2RTX fallback selected";
         return false;
     }
@@ -2066,21 +1817,7 @@ static bool resolve_upscaler(int *active, const char **reason)
     }
 
 #ifdef VKPT_FSR3
-    if (requested == VKPT_UPSCALER_FSR3) {
-        if (!fsr3_context_ok || !fsr3_context) {
-            *reason = "fallback: FSR3 Vulkan context unavailable";
-            return false;
-        }
-        if (fsr3_ctx_dw != qvk.extent_unscaled.width ||
-            fsr3_ctx_dh != qvk.extent_unscaled.height) {
-            *reason = "fallback: FSR3 context resize pending";
-            return false;
-        }
-        *active = VKPT_UPSCALER_FSR3;
-        *reason = "FSR3 3.1.4 native Vulkan active";
-        return true;
-    }
-    if (requested == VKPT_UPSCALER_FSR3_315) {
+    if (requested == FFX_VK_SCALER_FSR3_1_5) {
         if (!fsr3_315_context_ok || !fsr3_315_context) {
             *reason = "fallback: FSR3 3.1.5 Vulkan context unavailable";
             return false;
@@ -2090,11 +1827,11 @@ static bool resolve_upscaler(int *active, const char **reason)
             *reason = "fallback: FSR3 3.1.5 context resize pending";
             return false;
         }
-        *active = VKPT_UPSCALER_FSR3_315;
+        *active = FFX_VK_SCALER_FSR3_1_5;
         *reason = "FSR3 3.1.5 public-SDK Vulkan experiment active";
         return true;
     }
-    if (requested == VKPT_UPSCALER_XESS) {
+    if (requested == FFX_VK_SCALER_INTEL_XESS) {
         if (xess_context_ok && xess_ctx_quality != requested_fsr_quality()) {
             (void)xess_create_context();
         }
@@ -2107,7 +1844,7 @@ static bool resolve_upscaler(int *active, const char **reason)
             *reason = "fallback: XeSS context resize pending";
             return false;
         }
-        *active = VKPT_UPSCALER_XESS;
+        *active = FFX_VK_SCALER_INTEL_XESS;
         if (xess_recovered_ok && xess_recovered_context &&
             qvk.extent_unscaled.width == xess_recovered_extent.outputWidth &&
             qvk.extent_unscaled.height == xess_recovered_extent.outputHeight &&
@@ -2123,89 +1860,62 @@ static bool resolve_upscaler(int *active, const char **reason)
         }
         return true;
     }
-    if (requested == VKPT_UPSCALER_DLSS) {
-        if (!dlss_context_ok) {
-            *reason = "fallback: NVIDIA DLSS / AMD d4r Vulkan context unavailable";
-            return false;
+    {
+        const int slot_idx = usr_slot_for_provider(requested);
+        if (slot_idx >= 0) {
+            const VkptUnifiedSlotDesc *desc = &vkpt_usr_descs[slot_idx];
+            const VkptUnifiedBackendSlot *slot = &usr_slots[slot_idx];
+            if (!slot->ok) {
+                (void)ffxVkUnifiedSrGetReadiness(&slot->ctx, reason);
+                return false;
+            }
+            if (slot->dw != qvk.extent_unscaled.width ||
+                slot->dh != qvk.extent_unscaled.height) {
+                static char resize_reason[96];
+                Q_snprintf(resize_reason, sizeof(resize_reason),
+                    "fallback: %s context resize pending", desc->label);
+                *reason = resize_reason;
+                return false;
+            }
+            *active = requested;
+            if (requested == FFX_VK_SCALER_FSR3_1_4) {
+                *reason = "FSR3 3.1.4 native Vulkan active";
+            } else if (requested == FFX_VK_SCALER_NVIDIA_DLSS) {
+                *reason = slot->ctx.dlssPipeline.hasPretrainedWeights
+                    ? "DLSS 4 / d4r Model K neural Swin transformer active"
+                    : "DLSS 4 / d4r Swin transformer reconstruction active";
+            } else if (requested == FFX_VK_SCALER_UNIFIED_AUTO) {
+                if (slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4 &&
+                    fsr4_backend_ok && fsr4_context_ok &&
+                    (strcmp(fsr4_shader_tier, display_res_tag()) != 0 ||
+                     strcmp(fsr4_shader_model, fsr4_requested_model()) != 0 ||
+                     fsr4_backend_variant != fsr4_requested_variant(fsr4_requested_model()))) {
+                    (void)fsr4_recreate_context();
+                }
+                if (slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4 && fsr4_is_enabled()) {
+                    *reason = fsr4_active_variant != FFX_FSR4_VARIANT_V07_INT8
+                        ? "Unified Super Resolution (Auto -> FSR 4.1.2 INT8/DP4a) active"
+                        : "Unified Super Resolution (Auto -> FSR4 v07 INT8/DOT4) active";
+                } else if (slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR3 ||
+                           slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4) {
+                    *reason = "Unified Super Resolution (Auto -> FSR3 3.1.4 native Vulkan) active";
+                } else {
+                    *reason = "Unified Super Resolution (Auto) active";
+                }
+            } else if (requested == FFX_VK_SCALER_QUALCOMM_SGSR2) {
+                *reason = "Qualcomm SGSR 2 (2-pass temporal compute) active";
+            } else {
+                *reason = "NVIDIA Image Scaling v1.0.3 (directional spatial) active";
+            }
+            return true;
         }
-        if (dlss_ctx_dw != qvk.extent_unscaled.width ||
-            dlss_ctx_dh != qvk.extent_unscaled.height) {
-            *reason = "fallback: DLSS context resize pending";
-            return false;
-        }
-        *active = VKPT_UPSCALER_DLSS;
-        if (dlss_pipeline.hasPretrainedWeights) {
-            *reason = "DLSS 4 / d4r Model K neural Swin transformer active";
-        } else {
-            *reason = "DLSS 4 / d4r Swin transformer reconstruction active";
-        }
-        return true;
-    }
-    if (requested == VKPT_UPSCALER_UNIFIED) {
-        if (!unified_sr_context_ok) {
-            (void)ffxVkUnifiedSrGetReadiness(&unified_sr_context, reason);
-            return false;
-        }
-        if (unified_sr_ctx_dw != qvk.extent_unscaled.width ||
-            unified_sr_ctx_dh != qvk.extent_unscaled.height) {
-            *reason = "fallback: Unified SR context resize pending";
-            return false;
-        }
-        if (unified_sr_context.activeUpscaler == FFX_VK_UPSCALER_FSR4 &&
-            fsr4_backend_ok && fsr4_context_ok &&
-            (strcmp(fsr4_shader_tier, display_res_tag()) != 0 ||
-             strcmp(fsr4_shader_model, fsr4_requested_model()) != 0 ||
-             fsr4_backend_variant != fsr4_requested_variant(fsr4_requested_model()))) {
-            (void)fsr4_recreate_context();
-        }
-        *active = VKPT_UPSCALER_UNIFIED;
-        if (unified_sr_context.activeUpscaler == FFX_VK_UPSCALER_FSR4 &&
-            fsr4_is_enabled()) {
-            *reason = fsr4_active_variant != FFX_FSR4_VARIANT_V07_INT8
-                ? "Unified Super Resolution (Auto -> FSR 4.1.2 INT8/DP4a) active"
-                : "Unified Super Resolution (Auto -> FSR4 v07 INT8/DOT4) active";
-        } else if (unified_sr_context.activeUpscaler == FFX_VK_UPSCALER_FSR3 ||
-                   unified_sr_context.activeUpscaler == FFX_VK_UPSCALER_FSR4) {
-            *reason = "Unified Super Resolution (Auto -> FSR3 3.1.4 native Vulkan) active";
-        } else {
-            *reason = "Unified Super Resolution (Auto) active";
-        }
-        return true;
-    }
-    if (requested == VKPT_UPSCALER_SGSR2) {
-        if (!sgsr2_context_ok) {
-            *reason = "fallback: Qualcomm SGSR 2 Vulkan context unavailable";
-            return false;
-        }
-        if (sgsr2_ctx_dw != qvk.extent_unscaled.width ||
-            sgsr2_ctx_dh != qvk.extent_unscaled.height) {
-            *reason = "fallback: SGSR 2 context resize pending";
-            return false;
-        }
-        *active = VKPT_UPSCALER_SGSR2;
-        *reason = "Qualcomm SGSR 2 (2-pass temporal compute) active";
-        return true;
-    }
-    if (requested == VKPT_UPSCALER_NIS) {
-        if (!nis_context_ok) {
-            *reason = "fallback: NVIDIA NIS Vulkan context unavailable";
-            return false;
-        }
-        if (nis_ctx_dw != qvk.extent_unscaled.width ||
-            nis_ctx_dh != qvk.extent_unscaled.height) {
-            *reason = "fallback: NIS context resize pending";
-            return false;
-        }
-        *active = VKPT_UPSCALER_NIS;
-        *reason = "NVIDIA Image Scaling v1.0.3 (directional spatial) active";
-        return true;
     }
 #endif
 
     /* A build may deliberately omit the public FSR3 closure.  Do not let a
      * request for either FSR3 provider fall through into the independent v07
      * FSR4 resolver merely because that backend happens to be available. */
-    if (requested != VKPT_UPSCALER_FSR4) {
+    if (requested != FFX_VK_SCALER_FSR4_NEURAL) {
 #ifdef VKPT_FSR3
         *reason = "fallback: requested temporal provider is unavailable";
 #else
@@ -2252,11 +1962,11 @@ static bool resolve_upscaler(int *active, const char **reason)
         *reason = "fallback: FSR4 quality model switch pending";
         return false;
     }
-    if (!upscaler_frame_is_eligible(VKPT_UPSCALER_FSR4)) {
+    if (!upscaler_frame_is_eligible(FFX_VK_SCALER_FSR4_NEURAL)) {
         *reason = "fallback: FSR4 render ratio does not match model";
         return false;
     }
-    *active = VKPT_UPSCALER_FSR4;
+    *active = FFX_VK_SCALER_FSR4_NEURAL;
     {
         static char fsr4_reason[128];
         const char *vname = ffxFsr4ModelVariantName(fsr4_active_variant);
@@ -2316,15 +2026,15 @@ static void fsr_print_temporal_image_diagnostic(const char *name,
         image->layout, image->value_scale);
 }
 
-void vkpt_fsr_print_diagnostics(void)
+void vkpt_upscaler_print_diagnostics(void)
 {
     const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
     uint64_t last_reset_frame = 0;
     uint32_t last_reset_reasons = 0;
     const char *reason = "startup";
-    int active = VKPT_UPSCALER_Q2RTX;
+    int active = FFX_VK_SCALER_OFF;
     const bool resolved = resolve_upscaler(&active, &reason);
-    const int requested = requested_upscaler();
+    const int requested = (int)requested_upscaler();
 
     Com_Printf("FSR diagnostics:\n");
     Com_Printf("  requested: %s (%d), resolved: %s (%d)\n",
@@ -2458,14 +2168,14 @@ void vkpt_fsr_print_diagnostics(void)
 
 #ifdef VKPT_FSR3
     Com_Printf("  FSR3 3.1.4: context=%s ABI=%u sharpening=%.2f\n",
-        fsr3_context_ok ? "ready" : "not ready", FFX_VK_PORTABLE_ABI_VERSION,
+        usr_slots[VKPT_USR_SLOT_FSR3].ok ? "ready" : "not ready", FFX_VK_PORTABLE_ABI_VERSION,
         cvar_flt_fsr3_sharpening ? cvar_flt_fsr3_sharpening->value : 0.0f);
     Com_Printf("  FSR3 3.1.5: context=%s SDK=2.3.0, embedded fixed Vulkan profile\n",
         fsr3_315_context_ok ? "ready" : "not ready");
-    if (fsr3_context_ok && fsr3_context) {
+    if (usr_slots[VKPT_USR_SLOT_FSR3].ok && usr_slots[VKPT_USR_SLOT_FSR3].ctx.backendContext) {
         FfxVkPortableMemoryUsage usage = { .structSize = sizeof(usage) };
         FfxVkPortableResult result = ffxVkPortableUpscaleContextGetMemoryUsage(
-            fsr3_context, &usage);
+            (FfxVkPortableUpscaleContext *)usr_slots[VKPT_USR_SLOT_FSR3].ctx.backendContext, &usage);
         if (result == FFX_VK_PORTABLE_OK)
             Com_Printf("  FSR3 3.1.4 memory: %.2f MiB SDK-reported (%.2f MiB aliasable)\n",
                 (double)usage.totalUsageInBytes / (1024.0 * 1024.0),
@@ -2488,11 +2198,15 @@ void vkpt_fsr_print_diagnostics(void)
         (xess_recovered_ok || xess_context_ok) ? "ready" : "not ready",
         xess_create_info.path == FFX_VK_XESS_PATH_DP4A ? "DP4a" : "Generic Compute",
         xess_recovered_ok ? "recovered 2.0.2 Quality INT8/DP4a U-Net (14 passes)" : "spatial prototype fallback");
-    Com_Printf("  DLSS / d4r: context=%s arch=%u\n",
-        dlss_context_ok ? "ready" : "not ready", (unsigned int)dlss_create_info.gpuArch);
-    Com_Printf("  Unified SR: context=%s active=%s\n",
-        unified_sr_context_ok ? "ready" : "not ready",
-        ffxVkUnifiedSrGetUpscalerName(unified_sr_context.activeUpscaler));
+    for (int i = 0; i < VKPT_USR_SLOT_COUNT; ++i) {
+        const VkptUnifiedSlotDesc *desc = &vkpt_usr_descs[i];
+        const VkptUnifiedBackendSlot *slot = &usr_slots[i];
+        Com_Printf("  %s: context=%s active=%s tier=%s\n",
+            desc->label,
+            slot->ok ? "ready" : "not ready",
+            ffxVkUnifiedSrGetUpscalerName(slot->ctx.activeUpscaler),
+            ffxVkUnifiedSrGetGpuTierName(slot->ctx.capabilities.tier));
+    }
     Com_Printf("  Ray Regeneration: pipeline=%s (cross-bilateral denoiser reconstruction)\n",
         rr_context_ok ? "ready" : "not ready");
     {
@@ -2591,13 +2305,13 @@ void vkpt_fsr_print_diagnostics(void)
     Com_Printf("  active dispatch: %s\n", resolved ? "eligible" : "fallback");
 }
 
-void vkpt_fsr_init_cvars(void)
+void vkpt_upscaler_init_cvars(void)
 {
     if (cvar_flt_fsr4_variant)
         return;
 
-    cvar_flt_upscaler     = Cvar_Get("flt_upscaler",     "0",   CVAR_ARCHIVE);
-    cvar_flt_fsr_quality  = Cvar_Get("flt_fsr_quality",  "3",   CVAR_ARCHIVE);
+    cvar_flt_upscaler     = Cvar_Get("flt_upscaler",     "off",         CVAR_ARCHIVE);
+    cvar_flt_fsr_quality  = Cvar_Get("flt_fsr_quality",  "performance", CVAR_ARCHIVE);
     cvar_flt_fsr3_sharpening = Cvar_Get("flt_fsr3_sharpening", "0",
                                         CVAR_ARCHIVE);
     cvar_flt_fsr4_sharpening = Cvar_Get("flt_fsr4_sharpening", "0",
@@ -2650,7 +2364,7 @@ void vkpt_fsr_init_cvars(void)
      * debug real frame. */
     cvar_flt_temporal_debug_view = Cvar_Get("flt_temporal_debug_view", "0",
         CVAR_ARCHIVE);
-    cvar_flt_upscaler_active = Cvar_Get("flt_upscaler_active", "0",
+    cvar_flt_upscaler_active = Cvar_Get("flt_upscaler_active", "off",
         CVAR_ROM | CVAR_NOARCHIVE);
     cvar_flt_upscaler_reason = Cvar_Get("flt_upscaler_reason", "startup",
         CVAR_ROM | CVAR_NOARCHIVE);
@@ -2680,23 +2394,34 @@ void vkpt_fsr_init_cvars(void)
     cvar_flt_fsr_easu      = Cvar_Get("flt_fsr_easu",      "1",   CVAR_ARCHIVE);
     cvar_flt_fsr_rcas      = Cvar_Get("flt_fsr_rcas",      "1",   CVAR_ARCHIVE);
 
-    if (cvar_flt_upscaler->integer == VKPT_UPSCALER_Q2RTX &&
+    {
+        const char *canon_upscaler = ffxVkScalerIdToKey(
+            (int)ffxVkScalerKeyToId(cvar_flt_upscaler->string));
+        if (Q_stricmp(cvar_flt_upscaler->string, canon_upscaler) != 0)
+            Cvar_SetByVar(cvar_flt_upscaler, canon_upscaler, FROM_CODE);
+        const char *canon_quality = ffxVkScalerOptionValueToKey(
+            FFX_VK_SCALER_OPTION_QUALITY,
+            ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_QUALITY,
+                cvar_flt_fsr_quality->string));
+        if (canon_quality && Q_stricmp(cvar_flt_fsr_quality->string, canon_quality) != 0)
+            Cvar_SetByVar(cvar_flt_fsr_quality, canon_quality, FROM_CODE);
+    }
+    if (ffxVkScalerKeyToId(cvar_flt_upscaler->string) == FFX_VK_SCALER_OFF &&
         cvar_flt_fsr_enable->integer != 0) {
-        Cvar_SetByVar(cvar_flt_upscaler, "2", FROM_CODE);
+        Cvar_SetByVar(cvar_flt_upscaler, "fsr4", FROM_CODE);
         Cvar_SetByVar(cvar_flt_fsr_enable, "0", FROM_CODE);
-        Com_Printf("Upscaler: migrated flt_fsr_enable to flt_upscaler 2.\n");
+        Com_Printf("Upscaler: migrated flt_fsr_enable to flt_upscaler fsr4.\n");
     }
 }
 
-void vkpt_fsr_request_reset(void)
+void vkpt_upscaler_request_reset(void)
 {
     fsr4_reset_next = true;
 #ifdef VKPT_FSR3
-    fsr3_reset_next = true;
     fsr3_315_reset_next = true;
     xess_reset_next = true;
-    dlss_reset_next = true;
-    unified_sr_reset_next = true;
+    for (int i = 0; i < VKPT_USR_SLOT_COUNT; ++i)
+        usr_slots[i].reset_next = true;
     /* Frame interpolation has independent optical-flow/history state. A
      * camera cut, projection change, provider switch, or temporal input reset
      * must invalidate it even when the upscaler remains usable. */
@@ -2713,9 +2438,9 @@ void vkpt_fsr_request_reset(void)
 #endif
 }
 
-VkResult vkpt_fsr_initialize(void)
+VkResult vkpt_upscaler_initialize(void)
 {
-    vkpt_fsr_init_cvars();
+    vkpt_upscaler_init_cvars();
     size_t scratch_sz = ffxFsr4VkGetScratchMemorySize();
 
     if (!fsr4_device_is_capable())
@@ -2732,14 +2457,12 @@ VkResult vkpt_fsr_initialize(void)
     return VK_SUCCESS;
 }
 
-VkResult vkpt_fsr_destroy(void)
+VkResult vkpt_upscaler_destroy(void)
 {
 #ifdef VKPT_FSR3
     rayregeneration_destroy_context();
-    nis_destroy_context();
-    sgsr2_destroy_context();
-    unified_sr_destroy_context();
-    dlss_destroy_context();
+    for (int i = VKPT_USR_SLOT_COUNT - 1; i >= 0; --i)
+        unified_slot_destroy(i);
     xess_destroy_context();
     if (xess_model_blob) {
         Z_Free(xess_model_blob);
@@ -2748,7 +2471,6 @@ VkResult vkpt_fsr_destroy(void)
     xess_model_blob_size = 0;
     xess_model_blob_attempted = false;
     fsr3_destroy_frame_generation_context();
-    fsr3_destroy_context();
     fsr3_315_destroy_context();
 #endif
     fsr4_destroy_backend();
@@ -2761,7 +2483,7 @@ VkResult vkpt_fsr_destroy(void)
     return VK_SUCCESS;
 }
 
-VkResult vkpt_fsr_create_pipelines(void)
+VkResult vkpt_upscaler_create_pipelines(void)
 {
     /* Recreate if context doesn't exist or display resolution changed.
        Dynamic render resolution changes are handled without recreation
@@ -2775,11 +2497,6 @@ VkResult vkpt_fsr_create_pipelines(void)
          fsr4_ctx_dh != qvk.extent_unscaled.height);
 
 #ifdef VKPT_FSR3
-    if (!fsr3_context_ok ||
-        fsr3_ctx_dw != qvk.extent_unscaled.width ||
-        fsr3_ctx_dh != qvk.extent_unscaled.height) {
-        (void)fsr3_create_context();
-    }
     if (!fsr3_315_context_ok ||
         fsr3_315_ctx_dw != qvk.extent_unscaled.width ||
         fsr3_315_ctx_dh != qvk.extent_unscaled.height) {
@@ -2791,25 +2508,12 @@ VkResult vkpt_fsr_create_pipelines(void)
         xess_ctx_quality != requested_fsr_quality()) {
         (void)xess_create_context();
     }
-    if (!dlss_context_ok ||
-        dlss_ctx_dw != qvk.extent_unscaled.width ||
-        dlss_ctx_dh != qvk.extent_unscaled.height) {
-        (void)dlss_create_context();
-    }
-    if (!unified_sr_context_ok ||
-        unified_sr_ctx_dw != qvk.extent_unscaled.width ||
-        unified_sr_ctx_dh != qvk.extent_unscaled.height) {
-        (void)unified_sr_create_context();
-    }
-    if (!sgsr2_context_ok ||
-        sgsr2_ctx_dw != qvk.extent_unscaled.width ||
-        sgsr2_ctx_dh != qvk.extent_unscaled.height) {
-        (void)sgsr2_create_context();
-    }
-    if (!nis_context_ok ||
-        nis_ctx_dw != qvk.extent_unscaled.width ||
-        nis_ctx_dh != qvk.extent_unscaled.height) {
-        (void)nis_create_context();
+    for (int i = 0; i < VKPT_USR_SLOT_COUNT; ++i) {
+        if (!usr_slots[i].ok ||
+            usr_slots[i].dw != qvk.extent_unscaled.width ||
+            usr_slots[i].dh != qvk.extent_unscaled.height) {
+            (void)unified_slot_create(i);
+        }
     }
     if (!rr_context_ok) {
         (void)rayregeneration_create_context();
@@ -2837,32 +2541,29 @@ VkResult vkpt_fsr_create_pipelines(void)
     return VK_SUCCESS;
 }
 
-VkResult vkpt_fsr_destroy_pipelines(void)
+VkResult vkpt_upscaler_destroy_pipelines(void)
 {
     /* Shader reload and swapchain recreation happen after a device-idle wait.
      * Tear down the complete tier-specific backend so coherent pre/model/post
      * pipelines and persistent resource extents are rebuilt together. */
 #ifdef VKPT_FSR3
     rayregeneration_destroy_context();
-    nis_destroy_context();
-    sgsr2_destroy_context();
-    unified_sr_destroy_context();
-    dlss_destroy_context();
+    for (int i = VKPT_USR_SLOT_COUNT - 1; i >= 0; --i)
+        unified_slot_destroy(i);
     xess_destroy_context();
     fsr3_destroy_frame_generation_context();
-    fsr3_destroy_context();
     fsr3_315_destroy_context();
 #endif
     fsr4_destroy_backend();
     return VK_SUCCESS;
 }
 
-bool vkpt_fsr_is_requested(void)
+bool vkpt_upscaler_is_requested(void)
 {
-    return requested_upscaler() != VKPT_UPSCALER_Q2RTX;
+    return requested_upscaler() != FFX_VK_SCALER_OFF;
 }
 
-bool vkpt_fsr_is_enabled(void)
+bool vkpt_upscaler_is_enabled(void)
 {
     int active;
     const char *reason;
@@ -2874,7 +2575,7 @@ bool vkpt_fsr_is_enabled(void)
 }
 
 bool
-vkpt_fsr_debug_select(VkImageView *image_view, VkExtent2D *extent,
+vkpt_upscaler_debug_select(VkImageView *image_view, VkExtent2D *extent,
     VkptTemporalDebugView *view, char *reason, size_t reason_size)
 {
     FfxApiResource resource;
@@ -2889,7 +2590,7 @@ vkpt_fsr_debug_select(VkImageView *image_view, VkExtent2D *extent,
 #ifdef VKPT_FSR3
         /* A debug view deliberately suspends new FI dispatches.  Keep the
          * most recently generated image inspectable while that cvar is set,
-         * rather than using vkpt_fsr_frame_generation_is_ready(), which is
+         * rather than using vkpt_upscaler_frame_generation_is_ready(), which is
          * necessarily false in that mode. */
         if ((!fsr3_frame_generation_context_ok || !fsr3_frame_generation_context) &&
             (!fsr3_316_frame_generation_context_ok ||
@@ -2910,7 +2611,7 @@ vkpt_fsr_debug_select(VkImageView *image_view, VkExtent2D *extent,
 #endif
     }
     if (*view == VKPT_TEMPORAL_DEBUG_FSR_RECONSTRUCTED) {
-        if (!vkpt_fsr_is_enabled()) {
+        if (!vkpt_upscaler_is_enabled()) {
             if (reason && reason_size)
                 Q_snprintf(reason, reason_size,
                     "no active temporal upscaler output");
@@ -2952,22 +2653,23 @@ vkpt_fsr_debug_select(VkImageView *image_view, VkExtent2D *extent,
 }
 
 /* FSR4 handles its own upscaling – no separate pre-upscale step needed */
-bool vkpt_fsr_needs_upscale(void)
+bool vkpt_upscaler_needs_upscale(void)
 {
     return false;
 }
 
-uint32_t vkpt_fsr_jitter_phase_count(void)
+uint32_t vkpt_upscaler_jitter_phase_count(void)
 {
     int32_t phase_count = 0;
     ffxQueryDescUpscaleGetJitterPhaseCount query;
 
-    if (!vkpt_fsr_is_enabled())
+    if (!vkpt_upscaler_is_enabled())
         return 0;
 #ifdef VKPT_FSR3
-    if (requested_upscaler() == VKPT_UPSCALER_NIS ||
-        (requested_upscaler() == VKPT_UPSCALER_UNIFIED && unified_sr_context_ok &&
-         unified_sr_context.activeUpscaler == FFX_VK_UPSCALER_NIS))
+    if (requested_upscaler() == FFX_VK_SCALER_NVIDIA_NIS ||
+        (requested_upscaler() == FFX_VK_SCALER_UNIFIED_AUTO &&
+         usr_slots[VKPT_USR_SLOT_UNIFIED].ok &&
+         usr_slots[VKPT_USR_SLOT_UNIFIED].ctx.activeUpscaler == FFX_VK_UPSCALER_NIS))
         return 0;
     if (!fsr4_is_enabled()) {
         float ratio = (float)qvk.extent_unscaled.width /
@@ -2987,7 +2689,7 @@ uint32_t vkpt_fsr_jitter_phase_count(void)
 }
 
 /* No-op: FSR4 drives its own constants via the FfxInterface */
-void vkpt_fsr_update_ubo(QVKUniformBuffer_t *ubo)
+void vkpt_upscaler_update_ubo(QVKUniformBuffer_t *ubo)
 {
     (void)ubo;
 }
@@ -3220,7 +2922,7 @@ static FfxVkPortableImage fsr3_screen_image(
     return result;
 }
 
-bool vkpt_fsr_frame_generation_is_ready(void)
+bool vkpt_upscaler_frame_generation_is_ready(void)
 {
 	const int upscaler = requested_upscaler();
 
@@ -3236,14 +2938,10 @@ bool vkpt_fsr_frame_generation_is_ready(void)
      * upscaler history. The public 3.1.5 and source-v07 FSR4 providers both
      * copy their reconstructed display image into TAA_OUTPUT and therefore
      * have the same analytical-FG input contract as the proven 1.1.4 path. */
-    if (!((upscaler == VKPT_UPSCALER_FSR3 && fsr3_is_enabled()) ||
-          (upscaler == VKPT_UPSCALER_FSR3_315 && fsr3_315_is_enabled()) ||
-          (upscaler == VKPT_UPSCALER_FSR4 && fsr4_is_enabled()) ||
-          (upscaler == VKPT_UPSCALER_XESS && xess_is_enabled()) ||
-          (upscaler == VKPT_UPSCALER_DLSS && dlss_is_enabled()) ||
-          (upscaler == VKPT_UPSCALER_UNIFIED && unified_sr_is_enabled()) ||
-          (upscaler == VKPT_UPSCALER_SGSR2 && sgsr2_is_enabled()) ||
-          (upscaler == VKPT_UPSCALER_NIS && nis_is_enabled())))
+    if (!(((int)upscaler == FFX_VK_SCALER_FSR3_1_5 && fsr3_315_is_enabled()) ||
+          ((int)upscaler == FFX_VK_SCALER_FSR4_NEURAL && fsr4_is_enabled()) ||
+          ((int)upscaler == FFX_VK_SCALER_INTEL_XESS && xess_is_enabled()) ||
+          unified_slot_is_enabled(upscaler)))
         return false;
     const bool sdk_316 = cvar_flt_frame_generation_backend &&
         cvar_flt_frame_generation_backend->integer == 1;
@@ -3385,7 +3083,7 @@ static bool fsr3_frame_generation_rate_is_eligible(void)
     return !fsr3_fg_rate_blocked;
 }
 
-void vkpt_fsr_frame_generation_publish_status(bool active, const char *reason)
+void vkpt_upscaler_frame_generation_publish_status(bool active, const char *reason)
 {
     static int last_active = -1;
     static char last_reason[128];
@@ -3421,7 +3119,7 @@ void vkpt_fsr_frame_generation_publish_status(bool active, const char *reason)
     Q_strlcpy(last_reason, reason ? reason : "unspecified", sizeof(last_reason));
 }
 
-bool vkpt_fsr_frame_generation_prepare_present(void)
+bool vkpt_upscaler_frame_generation_prepare_present(void)
 {
 	if (!cvar_flt_frame_generation || cvar_flt_frame_generation->integer == 0)
 		return false;
@@ -3434,7 +3132,7 @@ bool vkpt_fsr_frame_generation_prepare_present(void)
         Q_snprintf(reason, sizeof(reason),
             "fallback: rendered input below %.0f FPS threshold",
             cvar_flt_frame_generation_min_rendered_fps->value);
-        vkpt_fsr_frame_generation_publish_status(false, reason);
+        vkpt_upscaler_frame_generation_publish_status(false, reason);
         return false;
     }
     /* Context creation is CPU-only. This call is made after Q2RTX waited for
@@ -3452,11 +3150,11 @@ bool vkpt_fsr_frame_generation_prepare_present(void)
         fsr3_fg_rate_admitted_previous_frame = false;
         return false;
     }
-    fsr3_fg_rate_admitted_previous_frame = vkpt_fsr_frame_generation_is_ready();
+    fsr3_fg_rate_admitted_previous_frame = vkpt_upscaler_frame_generation_is_ready();
     return fsr3_fg_rate_admitted_previous_frame;
 }
 
-bool vkpt_fsr_frame_generation_reset_pending(void)
+bool vkpt_upscaler_frame_generation_reset_pending(void)
 {
     const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
 
@@ -3585,7 +3283,7 @@ static VkResult fsr3_316_frame_generation_record_after_inputs(
     return VK_SUCCESS;
 }
 
-void vkpt_fsr_frame_generation_retire(uint32_t frame_slot)
+void vkpt_upscaler_frame_generation_retire(uint32_t frame_slot)
 {
     const uint64_t frame_id = frame_slot < MAX_FRAMES_IN_FLIGHT
         ? fsr3_316_frame_generation_frame_ids[frame_slot] : 0u;
@@ -3597,7 +3295,7 @@ void vkpt_fsr_frame_generation_retire(uint32_t frame_slot)
     fsr3_316_frame_generation_frame_ids[frame_slot] = 0u;
 }
 
-VkResult vkpt_fsr_frame_generation_record(VkCommandBuffer cmd_buf,
+VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
     bool *out_generated_frame_safe)
 {
     const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
@@ -3618,7 +3316,7 @@ VkResult vkpt_fsr_frame_generation_record(VkCommandBuffer cmd_buf,
     if (out_generated_frame_safe)
         *out_generated_frame_safe = false;
 
-    if (!vkpt_fsr_frame_generation_is_ready())
+    if (!vkpt_upscaler_frame_generation_is_ready())
         return VK_NOT_READY;
     if (!vkpt_temporal_validate_current_frame(required_inputs,
             temporal_reason, sizeof(temporal_reason)) ||
@@ -3833,112 +3531,6 @@ static void copy_upscaled_output_to_taa(
     );
 }
 
-static VkResult fsr3_dispatch(VkCommandBuffer cmd_buf)
-{
-    const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
-    FfxVkPortableUpscaleDispatchInfo dispatch;
-    FfxVkPortableResult result;
-    char temporal_reason[128];
-    VkImageSubresourceRange color_range = {
-        VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1
-    };
-    const uint32_t required_inputs =
-        VKPT_TEMPORAL_INPUT_SCENE_COLOR |
-        VKPT_TEMPORAL_INPUT_MOTION_VECTORS |
-        VKPT_TEMPORAL_INPUT_DEVICE_DEPTH |
-        VKPT_TEMPORAL_INPUT_REACTIVE_MASK |
-        VKPT_TEMPORAL_INPUT_TRANSPARENCY_AND_COMPOSITION_MASK;
-
-    if (!fsr3_is_enabled())
-        return VK_SUCCESS;
-    if (!vkpt_temporal_validate_current_frame(required_inputs,
-            temporal_reason, sizeof(temporal_reason)) ||
-        !(frame->flags & VKPT_TEMPORAL_FRAME_RECTILINEAR_PROJECTION) ||
-        frame->inputs.device_depth_description.convention !=
-            VKPT_TEMPORAL_DEPTH_DEVICE_ZERO_TO_ONE) {
-        Com_WPrintf("FSR3: temporal inputs rejected: %s\n",
-            temporal_reason[0] ? temporal_reason : "unsupported projection/depth convention");
-        fsr3_reset_next = true;
-        return VK_NOT_READY;
-    }
-
-    BEGIN_PERF_MARKER(cmd_buf, PROFILER_FSR);
-
-    const VkptTemporalImage *provider_inputs[] = {
-        &frame->inputs.scene_color,
-        &frame->inputs.motion_vectors,
-        &frame->inputs.device_depth,
-        &frame->inputs.reactive_mask,
-        &frame->inputs.transparency_and_composition_mask
-    };
-    for (size_t i = 0; i < sizeof(provider_inputs) / sizeof(provider_inputs[0]); ++i) {
-        const VkptTemporalImage *input = provider_inputs[i];
-        IMAGE_BARRIER_STAGES(cmd_buf, input->producer_stage,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            .image = input->image,
-            .subresourceRange = color_range,
-            .srcAccessMask = input->producer_access,
-            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-            .oldLayout = input->layout,
-            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-        );
-    }
-
-    memset(&dispatch, 0, sizeof(dispatch));
-    dispatch.structSize = sizeof(dispatch);
-    dispatch.commandBuffer = cmd_buf;
-    dispatch.color = fsr3_temporal_image(
-        &frame->inputs.scene_color, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.depth = fsr3_temporal_image(
-        &frame->inputs.device_depth, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.motionVectors = fsr3_temporal_image(
-        &frame->inputs.motion_vectors, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.exposure.structSize = sizeof(dispatch.exposure);
-    dispatch.reactiveMask = fsr3_temporal_image(
-        &frame->inputs.reactive_mask,
-        FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.transparencyAndCompositionMask = fsr3_temporal_image(
-        &frame->inputs.transparency_and_composition_mask,
-        FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.output = fsr3_output_image();
-    /* Q2 applies +sub_pixel_jitter while tracing.  FSR's lookup offset
-     * cancels that displacement, so the provider receives the inverse. */
-    dispatch.jitterOffset.x = -frame->camera.jitter_render_pixels[0];
-    dispatch.jitterOffset.y = -frame->camera.jitter_render_pixels[1];
-    dispatch.motionVectorScale.x =
-        frame->inputs.motion_description.to_render_pixels[0];
-    dispatch.motionVectorScale.y =
-        frame->inputs.motion_description.to_render_pixels[1];
-    dispatch.renderSize.width = frame->render_size.width;
-    dispatch.renderSize.height = frame->render_size.height;
-    dispatch.outputSize.width = frame->display_size.width;
-    dispatch.outputSize.height = frame->display_size.height;
-    dispatch.frameTimeMilliseconds = frame->frame_time_ms > 0.0f
-        ? frame->frame_time_ms : 16.667f;
-    dispatch.preExposure = (float)STORAGE_SCALE_HDR;
-    dispatch.cameraNear = frame->camera.near_plane;
-    dispatch.cameraFar = frame->camera.far_plane;
-    dispatch.cameraVerticalFovRadians = frame->camera.vertical_fov_radians;
-    dispatch.viewSpaceToMeters = frame->camera.view_space_to_meters;
-    dispatch.sharpness = Q_clipf(cvar_flt_fsr3_sharpening->value, 0.0f, 1.0f);
-    dispatch.enableSharpening = dispatch.sharpness > 0.0f ? VK_TRUE : VK_FALSE;
-    dispatch.reset = (fsr3_reset_next || !frame->history_valid) ? VK_TRUE : VK_FALSE;
-    dispatch.frameId = frame->frame_id;
-
-    result = ffxVkPortableUpscaleContextRecordDispatch(fsr3_context, &dispatch);
-    if (result != FFX_VK_PORTABLE_OK) {
-        END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-        fsr3_reset_next = true;
-        Com_WPrintf("FSR3: dispatch failed (%d)\n", (int)result);
-        return VK_ERROR_UNKNOWN;
-    }
-    fsr3_reset_next = false;
-    copy_upscaled_output_to_taa(cmd_buf, frame);
-
-    END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-    return VK_SUCCESS;
-}
-
 static VkResult fsr3_315_dispatch(VkCommandBuffer cmd_buf)
 {
     const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
@@ -4054,7 +3646,7 @@ static VkResult xess_dispatch(VkCommandBuffer cmd_buf)
         VKPT_TEMPORAL_INPUT_MOTION_VECTORS |
         VKPT_TEMPORAL_INPUT_DEVICE_DEPTH;
 
-    if (requested_upscaler() == VKPT_UPSCALER_XESS &&
+    if (requested_upscaler() == FFX_VK_SCALER_INTEL_XESS &&
         (!xess_context_ok || xess_ctx_dw != qvk.extent_unscaled.width ||
          xess_ctx_dh != qvk.extent_unscaled.height ||
          xess_ctx_quality != requested_fsr_quality())) {
@@ -4221,299 +3813,46 @@ static VkResult xess_dispatch(VkCommandBuffer cmd_buf)
     return VK_SUCCESS;
 }
 
-static VkResult dlss_dispatch(VkCommandBuffer cmd_buf)
+static VkResult unified_slot_dispatch(VkCommandBuffer cmd_buf, int provider)
 {
-    const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
-    FfxVkDlssDispatchInfo dispatch;
-    char temporal_reason[128];
-    VkImageSubresourceRange color_range = {
-        VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1
-    };
-    const uint32_t required_inputs =
-        VKPT_TEMPORAL_INPUT_SCENE_COLOR |
-        VKPT_TEMPORAL_INPUT_MOTION_VECTORS |
-        VKPT_TEMPORAL_INPUT_DEVICE_DEPTH;
-
-    if (!dlss_is_enabled())
+    const int slot_idx = usr_slot_for_provider(provider);
+    if (slot_idx < 0 || !unified_slot_is_enabled(provider))
         return VK_SUCCESS;
-    if (!vkpt_temporal_validate_current_frame(required_inputs,
-            temporal_reason, sizeof(temporal_reason)) ||
-        !(frame->flags & VKPT_TEMPORAL_FRAME_RECTILINEAR_PROJECTION) ||
-        frame->inputs.device_depth_description.convention !=
-            VKPT_TEMPORAL_DEPTH_DEVICE_ZERO_TO_ONE) {
-        Com_WPrintf("DLSS: temporal inputs rejected: %s\n",
-            temporal_reason[0] ? temporal_reason : "unsupported projection/depth convention");
-        dlss_reset_next = true;
-        return VK_NOT_READY;
-    }
 
-    BEGIN_PERF_MARKER(cmd_buf, PROFILER_FSR);
+    const VkptUnifiedSlotDesc *desc = &vkpt_usr_descs[slot_idx];
+    VkptUnifiedBackendSlot *slot = &usr_slots[slot_idx];
 
-    const VkptTemporalImage *provider_inputs[] = {
-        &frame->inputs.scene_color,
-        &frame->inputs.motion_vectors,
-        &frame->inputs.device_depth,
-    };
-    for (size_t i = 0; i < sizeof(provider_inputs) / sizeof(provider_inputs[0]); ++i) {
-        const VkptTemporalImage *input = provider_inputs[i];
-        IMAGE_BARRIER_STAGES(cmd_buf, input->producer_stage,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            .image = input->image,
-            .subresourceRange = color_range,
-            .srcAccessMask = input->producer_access,
-            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-            .oldLayout = input->layout,
-            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-        );
-    }
-
-    memset(&dispatch, 0, sizeof(dispatch));
-    dispatch.structSize = sizeof(dispatch);
-    dispatch.contractVersion = FFX_VK_DLSS_CONTRACT_VERSION;
-    dispatch.flags = FFX_VK_DLSS_FLAG_AUTO_EXPOSURE | FFX_VK_DLSS_FLAG_HDR_INPUT;
-    dispatch.renderSize = (FfxVkPortableExtent2D){ frame->render_size.width, frame->render_size.height };
-    dispatch.color = fsr3_temporal_image(
-        &frame->inputs.scene_color, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.depth = fsr3_temporal_image(
-        &frame->inputs.device_depth, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.motionVectors = fsr3_temporal_image(
-        &frame->inputs.motion_vectors, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.output = fsr3_output_image();
-    dispatch.jitterOffset = (FfxVkPortableFloat2){
-        -frame->camera.jitter_render_pixels[0],
-        -frame->camera.jitter_render_pixels[1]
-    };
-    dispatch.motionVectorScale = (FfxVkPortableFloat2){
-        frame->inputs.motion_description.to_render_pixels[0] > 0.0f
-            ? frame->inputs.motion_description.to_render_pixels[0] : (float)frame->render_size.width,
-        frame->inputs.motion_description.to_render_pixels[1] > 0.0f
-            ? frame->inputs.motion_description.to_render_pixels[1] : (float)frame->render_size.height
-    };
-    dispatch.verticalFov = frame->camera.vertical_fov_radians > 0.0f
-        ? frame->camera.vertical_fov_radians : 1.0f;
-    dispatch.nearZ = frame->camera.near_plane > 0.0f
-        ? frame->camera.near_plane : 0.1f;
-    dispatch.farZ = frame->camera.far_plane > dispatch.nearZ
-        ? frame->camera.far_plane : 1000.0f;
-    dispatch.preExposure = 1.0f;
-    dispatch.frameReset = (dlss_reset_next || !frame->history_valid) ? VK_TRUE : VK_FALSE;
-
-    uint64_t issues = 0;
-    FfxVkPortableResult result = ffxVkDlssValidateDispatchInfo(&dlss_create_info, &dispatch, &issues);
-    if (result != FFX_VK_PORTABLE_OK || issues != 0) {
-        END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-        dlss_reset_next = true;
-        Com_WPrintf("DLSS: dispatch validation failed (%d, 0x%llx)\n",
-                    (int)result, (unsigned long long)issues);
-        return VK_ERROR_VALIDATION_FAILED_EXT;
-    }
-
-    dlss_reset_next = false;
-    {
-        FfxVkDlssPreset cur_preset = dlss_create_info.preset;
-        switch (requested_fsr_quality()) {
-        case VKPT_FSR_QUALITY_NATIVE_AA: cur_preset = FFX_VK_DLSS_PRESET_DLAA; break;
-        case VKPT_FSR_QUALITY_QUALITY: cur_preset = FFX_VK_DLSS_PRESET_QUALITY; break;
-        case VKPT_FSR_QUALITY_BALANCED: cur_preset = FFX_VK_DLSS_PRESET_BALANCED; break;
-        case VKPT_FSR_QUALITY_PERFORMANCE: cur_preset = FFX_VK_DLSS_PRESET_PERFORMANCE; break;
-        case VKPT_FSR_QUALITY_ULTRA_PERFORMANCE: cur_preset = FFX_VK_DLSS_PRESET_ULTRA_PERFORMANCE; break;
-        default: break;
-        }
-        FfxVkDlssModel chosen_model = ffxVkDlssRecommendedModelForPreset(cur_preset);
-        if (cvar_flt_dlss_preset && cvar_flt_dlss_preset->string[0]) {
-            if (!Q_stricmp(cvar_flt_dlss_preset->string, "k") || !strcmp(cvar_flt_dlss_preset->string, "1"))
-                chosen_model = FFX_VK_DLSS_MODEL_4_SWIN_K;
-            else if (!Q_stricmp(cvar_flt_dlss_preset->string, "m") || !strcmp(cvar_flt_dlss_preset->string, "2"))
-                chosen_model = FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M;
-            else if (!Q_stricmp(cvar_flt_dlss_preset->string, "l") || !strcmp(cvar_flt_dlss_preset->string, "3"))
-                chosen_model = FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_L;
-            else if (!Q_stricmp(cvar_flt_dlss_preset->string, "j") || !strcmp(cvar_flt_dlss_preset->string, "4"))
-                chosen_model = FFX_VK_DLSS_MODEL_4_SWIN_J;
-            else if (!Q_stricmp(cvar_flt_dlss_preset->string, "e") || !strcmp(cvar_flt_dlss_preset->string, "5"))
-                chosen_model = FFX_VK_DLSS_MODEL_3_CNN_E;
-        }
-        ffxVkDlssPipelineSetActiveModel(&dlss_pipeline, chosen_model);
-    }
-    FfxVkPortableResult pres = ffxVkDlssExecuteDispatch(cmd_buf, &dlss_pipeline, &dispatch);
-    if (pres != FFX_VK_PORTABLE_OK) {
-        END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-        dlss_reset_next = true;
-        Com_WPrintf("DLSS: compute dispatch failed (%d)\n", (int)pres);
-        return VK_ERROR_UNKNOWN;
-    }
-    copy_upscaled_output_to_taa(cmd_buf, frame);
-    END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-    return VK_SUCCESS;
-}
-
-static VkResult sgsr2_dispatch(VkCommandBuffer cmd_buf)
-{
-    const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
-    FfxVkSgsr2DispatchInfo dispatch;
-    char temporal_reason[128];
-    VkImageSubresourceRange color_range = {
-        VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1
-    };
-    const uint32_t required_inputs =
-        VKPT_TEMPORAL_INPUT_SCENE_COLOR |
-        VKPT_TEMPORAL_INPUT_MOTION_VECTORS |
-        VKPT_TEMPORAL_INPUT_DEVICE_DEPTH;
-
-    if (!sgsr2_is_enabled())
-        return VK_SUCCESS;
-    if (!vkpt_temporal_validate_current_frame(required_inputs,
-            temporal_reason, sizeof(temporal_reason)) ||
-        !(frame->flags & VKPT_TEMPORAL_FRAME_RECTILINEAR_PROJECTION) ||
-        frame->inputs.device_depth_description.convention !=
-            VKPT_TEMPORAL_DEPTH_DEVICE_ZERO_TO_ONE) {
-        Com_WPrintf("SGSR 2: temporal inputs rejected: %s\n",
-            temporal_reason[0] ? temporal_reason : "unsupported projection/depth convention");
-        sgsr2_reset_next = true;
-        return VK_NOT_READY;
-    }
-
-    BEGIN_PERF_MARKER(cmd_buf, PROFILER_FSR);
-
-    const VkptTemporalImage *provider_inputs[] = {
-        &frame->inputs.scene_color,
-        &frame->inputs.motion_vectors,
-        &frame->inputs.device_depth,
-    };
-    for (size_t i = 0; i < sizeof(provider_inputs) / sizeof(provider_inputs[0]); ++i) {
-        const VkptTemporalImage *input = provider_inputs[i];
-        IMAGE_BARRIER_STAGES(cmd_buf, input->producer_stage,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            .image = input->image,
-            .subresourceRange = color_range,
-            .srcAccessMask = input->producer_access,
-            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-            .oldLayout = input->layout,
-            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-        );
-    }
-
-    memset(&dispatch, 0, sizeof(dispatch));
-    dispatch.structSize = sizeof(dispatch);
-    dispatch.commandBuffer = cmd_buf;
-    dispatch.color = fsr3_temporal_image(
-        &frame->inputs.scene_color, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.depth = fsr3_temporal_image(
-        &frame->inputs.device_depth, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.motionVectors = fsr3_temporal_image(
-        &frame->inputs.motion_vectors, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.output = fsr3_output_image();
-    dispatch.renderSize = (FfxVkPortableExtent2D){ frame->render_size.width, frame->render_size.height };
-    dispatch.displaySize = (FfxVkPortableExtent2D){ frame->display_size.width, frame->display_size.height };
-    dispatch.jitterOffset = (FfxVkPortableFloat2){
-        -frame->camera.jitter_render_pixels[0],
-        -frame->camera.jitter_render_pixels[1]
-    };
-    dispatch.motionVectorScale = (FfxVkPortableFloat2){
-        frame->inputs.motion_description.to_render_pixels[0],
-        frame->inputs.motion_description.to_render_pixels[1]
-    };
-    dispatch.preExposure = (float)STORAGE_SCALE_HDR;
-    dispatch.cameraNear = frame->camera.near_plane > 0.0f ? frame->camera.near_plane : 0.1f;
-    dispatch.cameraFar = frame->camera.far_plane > dispatch.cameraNear ? frame->camera.far_plane : 10000.0f;
-    dispatch.cameraFovHorizontalRadians = frame->camera.vertical_fov_radians > 0.0f
-        ? frame->camera.vertical_fov_radians : 1.57f;
-    dispatch.reset = (sgsr2_reset_next || !frame->history_valid) ? VK_TRUE : VK_FALSE;
-
-    FfxVkPortableResult pres = ffxVkSgsr2Dispatch(sgsr2_context, &dispatch);
-    if (pres != FFX_VK_PORTABLE_OK) {
-        END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-        sgsr2_reset_next = true;
-        Com_WPrintf("SGSR 2: dispatch failed (%d)\n", (int)pres);
-        return VK_ERROR_UNKNOWN;
-    }
-
-    sgsr2_reset_next = false;
-    copy_upscaled_output_to_taa(cmd_buf, frame);
-    END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-    return VK_SUCCESS;
-}
-
-static VkResult nis_dispatch(VkCommandBuffer cmd_buf)
-{
-    const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
-    FfxVkNisDispatchInfo dispatch;
-    char temporal_reason[128];
-    VkImageSubresourceRange color_range = {
-        VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1
-    };
-
-    if (!nis_is_enabled())
-        return VK_SUCCESS;
-    if (!vkpt_temporal_validate_current_frame(VKPT_TEMPORAL_INPUT_SCENE_COLOR,
-            temporal_reason, sizeof(temporal_reason))) {
-        Com_WPrintf("NIS: color input rejected: %s\n", temporal_reason);
-        return VK_NOT_READY;
-    }
-
-    BEGIN_PERF_MARKER(cmd_buf, PROFILER_FSR);
-
-    const VkptTemporalImage *input = &frame->inputs.scene_color;
-    IMAGE_BARRIER_STAGES(cmd_buf, input->producer_stage,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        .image = input->image,
-        .subresourceRange = color_range,
-        .srcAccessMask = input->producer_access,
-        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-        .oldLayout = input->layout,
-        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-    );
-
-    memset(&dispatch, 0, sizeof(dispatch));
-    dispatch.structSize = sizeof(dispatch);
-    dispatch.commandBuffer = cmd_buf;
-    dispatch.color = fsr3_temporal_image(
-        &frame->inputs.scene_color, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.output = fsr3_output_image();
-    dispatch.renderSize = (FfxVkPortableExtent2D){ frame->render_size.width, frame->render_size.height };
-    dispatch.displaySize = (FfxVkPortableExtent2D){ frame->display_size.width, frame->display_size.height };
-    dispatch.sharpness = cvar_flt_fsr3_sharpening
-        ? Q_clipf(cvar_flt_fsr3_sharpening->value, 0.0f, 1.0f) : 0.0f;
-    dispatch.preExposure = (float)STORAGE_SCALE_HDR;
-
-    FfxVkPortableResult pres = ffxVkNisDispatch(nis_context, &dispatch);
-    if (pres != FFX_VK_PORTABLE_OK) {
-        END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-        Com_WPrintf("NIS: dispatch failed (%d)\n", (int)pres);
-        return VK_ERROR_UNKNOWN;
-    }
-
-    copy_upscaled_output_to_taa(cmd_buf, frame);
-    END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-    return VK_SUCCESS;
-}
-
-static VkResult unified_sr_dispatch(VkCommandBuffer cmd_buf)
-{
-    const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
-    FfxVkUnifiedSrDispatchInfo dispatch;
-    char temporal_reason[128];
-    VkImageSubresourceRange color_range = {
-        VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1
-    };
-    const uint32_t required_inputs =
-        VKPT_TEMPORAL_INPUT_SCENE_COLOR |
-        VKPT_TEMPORAL_INPUT_MOTION_VECTORS |
-        VKPT_TEMPORAL_INPUT_DEVICE_DEPTH;
-
-    if (!unified_sr_is_enabled())
-        return VK_SUCCESS;
-    if (unified_sr_context.activeUpscaler == FFX_VK_UPSCALER_FSR4 &&
+    if (provider == FFX_VK_SCALER_UNIFIED_AUTO &&
+        slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4 &&
         fsr4_is_enabled()) {
         return fsr4_dispatch(cmd_buf);
     }
+
+    const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
+    const bool spatial_only = (slot->ctx.activeUpscaler == FFX_VK_UPSCALER_NIS);
+    const bool needs_masks =
+        (slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR3 ||
+         slot->ctx.activeUpscaler == FFX_VK_UPSCALER_FSR4);
+    const uint32_t required_inputs = spatial_only
+        ? VKPT_TEMPORAL_INPUT_SCENE_COLOR
+        : (VKPT_TEMPORAL_INPUT_SCENE_COLOR |
+           VKPT_TEMPORAL_INPUT_MOTION_VECTORS |
+           VKPT_TEMPORAL_INPUT_DEVICE_DEPTH |
+           (needs_masks
+               ? (VKPT_TEMPORAL_INPUT_REACTIVE_MASK |
+                  VKPT_TEMPORAL_INPUT_TRANSPARENCY_AND_COMPOSITION_MASK)
+               : 0u));
+    char temporal_reason[128];
+
     if (!vkpt_temporal_validate_current_frame(required_inputs,
             temporal_reason, sizeof(temporal_reason)) ||
-        !(frame->flags & VKPT_TEMPORAL_FRAME_RECTILINEAR_PROJECTION) ||
-        frame->inputs.device_depth_description.convention !=
-            VKPT_TEMPORAL_DEPTH_DEVICE_ZERO_TO_ONE) {
-        Com_WPrintf("Unified SR: temporal inputs rejected: %s\n",
+        (!spatial_only &&
+         (!(frame->flags & VKPT_TEMPORAL_FRAME_RECTILINEAR_PROJECTION) ||
+          frame->inputs.device_depth_description.convention !=
+              VKPT_TEMPORAL_DEPTH_DEVICE_ZERO_TO_ONE))) {
+        Com_WPrintf("%s: temporal inputs rejected: %s\n", desc->label,
             temporal_reason[0] ? temporal_reason : "unsupported projection/depth convention");
-        unified_sr_reset_next = true;
+        slot->reset_next = true;
         return VK_NOT_READY;
     }
 
@@ -4523,8 +3862,14 @@ static VkResult unified_sr_dispatch(VkCommandBuffer cmd_buf)
         &frame->inputs.scene_color,
         &frame->inputs.motion_vectors,
         &frame->inputs.device_depth,
+        &frame->inputs.reactive_mask,
+        &frame->inputs.transparency_and_composition_mask,
     };
-    for (size_t i = 0; i < sizeof(provider_inputs) / sizeof(provider_inputs[0]); ++i) {
+    const size_t input_count = spatial_only ? 1 : (needs_masks ? 5 : 3);
+    VkImageSubresourceRange color_range = {
+        VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1
+    };
+    for (size_t i = 0; i < input_count; ++i) {
         const VkptTemporalImage *input = provider_inputs[i];
         IMAGE_BARRIER_STAGES(cmd_buf, input->producer_stage,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -4537,41 +3882,90 @@ static VkResult unified_sr_dispatch(VkCommandBuffer cmd_buf)
         );
     }
 
+    FfxVkUnifiedSrDispatchInfo dispatch;
     memset(&dispatch, 0, sizeof(dispatch));
     dispatch.structSize = sizeof(dispatch);
     dispatch.version = FFX_VK_UNIFIED_SR_VERSION;
     dispatch.commandBuffer = cmd_buf;
     dispatch.colorIn = fsr3_temporal_image(
         &frame->inputs.scene_color, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.depth = fsr3_temporal_image(
-        &frame->inputs.device_depth, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
-    dispatch.motionVectors = fsr3_temporal_image(
-        &frame->inputs.motion_vectors, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    if (!spatial_only) {
+        dispatch.depth = fsr3_temporal_image(
+            &frame->inputs.device_depth, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+        dispatch.motionVectors = fsr3_temporal_image(
+            &frame->inputs.motion_vectors, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    }
+    if (needs_masks) {
+        dispatch.reactiveMask = fsr3_temporal_image(
+            &frame->inputs.reactive_mask, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+        dispatch.transparencyAndCompositionMask = fsr3_temporal_image(
+            &frame->inputs.transparency_and_composition_mask,
+            FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    }
     dispatch.colorOut = fsr3_output_image();
     dispatch.inputExtent = (VkExtent2D){ frame->render_size.width, frame->render_size.height };
     dispatch.outputExtent = (VkExtent2D){ frame->display_size.width, frame->display_size.height };
     dispatch.jitterOffsetX = -frame->camera.jitter_render_pixels[0];
     dispatch.jitterOffsetY = -frame->camera.jitter_render_pixels[1];
-    dispatch.sharpness = cvar_flt_fsr3_sharpening ? Q_clipf(cvar_flt_fsr3_sharpening->value, 0.0f, 1.0f) : 0.0f;
+    dispatch.sharpness = cvar_flt_fsr3_sharpening
+        ? Q_clipf(cvar_flt_fsr3_sharpening->value, 0.0f, 1.0f) : 0.0f;
     dispatch.frameTimeMs = frame->frame_time_ms > 0.0f ? frame->frame_time_ms : 16.667f;
-    dispatch.resetHistory = (unified_sr_reset_next || !frame->history_valid);
+    dispatch.resetHistory = (slot->reset_next || !frame->history_valid);
+    dispatch.motionVectorScale = (FfxVkPortableFloat2){
+        frame->inputs.motion_description.to_render_pixels[0] > 0.0f
+            ? frame->inputs.motion_description.to_render_pixels[0] : (float)frame->render_size.width,
+        frame->inputs.motion_description.to_render_pixels[1] > 0.0f
+            ? frame->inputs.motion_description.to_render_pixels[1] : (float)frame->render_size.height
+    };
+    dispatch.preExposure =
+        (needs_masks || provider == FFX_VK_SCALER_QUALCOMM_SGSR2 ||
+         provider == FFX_VK_SCALER_NVIDIA_NIS)
+            ? (float)STORAGE_SCALE_HDR : 1.0f;
+    dispatch.cameraNear = frame->camera.near_plane > 0.0f ? frame->camera.near_plane : 0.1f;
+    dispatch.cameraFar = frame->camera.far_plane > dispatch.cameraNear
+        ? frame->camera.far_plane
+        : (provider == FFX_VK_SCALER_QUALCOMM_SGSR2 ? 10000.0f : 1000.0f);
+    dispatch.cameraFovVerticalRadians = frame->camera.vertical_fov_radians > 0.0f
+        ? frame->camera.vertical_fov_radians
+        : (provider == FFX_VK_SCALER_QUALCOMM_SGSR2 ? 1.57f : 1.0f);
+    dispatch.viewSpaceToMeters = frame->camera.view_space_to_meters;
+    dispatch.frameId = frame->frame_id;
 
-    VkResult result = ffxVkUnifiedSrDispatch(&unified_sr_context, &dispatch);
+    if (provider == FFX_VK_SCALER_NVIDIA_DLSS) {
+        static const FfxVkDlssModel dlss_preset_models[] = {
+            0,
+            FFX_VK_DLSS_MODEL_4_SWIN_K,
+            FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M,
+            FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_L,
+            FFX_VK_DLSS_MODEL_4_SWIN_J,
+            FFX_VK_DLSS_MODEL_3_CNN_E,
+        };
+        const int preset_idx = ffxVkScalerOptionKeyToValue(
+            FFX_VK_SCALER_OPTION_DLSS_PRESET,
+            cvar_flt_dlss_preset ? cvar_flt_dlss_preset->string : "");
+        slot->ctx.createInfo.quality = requested_unified_quality_preset();
+        if (preset_idx > 0 &&
+            preset_idx < (int)(sizeof(dlss_preset_models) / sizeof(dlss_preset_models[0]))) {
+            dispatch.dlssModelOverride = dlss_preset_models[preset_idx];
+        }
+    }
+
+    VkResult result = ffxVkUnifiedSrDispatch(&slot->ctx, &dispatch);
     if (result != VK_SUCCESS) {
         END_PERF_MARKER(cmd_buf, PROFILER_FSR);
-        unified_sr_reset_next = true;
-        Com_WPrintf("Unified SR: dispatch failed (%d)\n", (int)result);
+        slot->reset_next = true;
+        Com_WPrintf("%s: dispatch failed (%d)\n", desc->label, (int)result);
         return result;
     }
 
-    unified_sr_reset_next = false;
+    slot->reset_next = false;
     copy_upscaled_output_to_taa(cmd_buf, frame);
     END_PERF_MARKER(cmd_buf, PROFILER_FSR);
     return VK_SUCCESS;
 }
 #endif
 
-void vkpt_fsr_retire(uint32_t frame_slot)
+void vkpt_upscaler_retire(uint32_t frame_slot)
 {
 #ifdef VKPT_FSR3
     if (frame_slot < MAX_FRAMES_IN_FLIGHT && fsr3_315_frame_ids[frame_slot] && fsr3_315_context) {
@@ -4579,7 +3973,7 @@ void vkpt_fsr_retire(uint32_t frame_slot)
             fsr3_315_frame_ids[frame_slot]);
         fsr3_315_frame_ids[frame_slot] = 0u;
     }
-    vkpt_fsr_frame_generation_retire(frame_slot);
+    vkpt_upscaler_frame_generation_retire(frame_slot);
 #endif
     if (frame_slot < MAX_FRAMES_IN_FLIGHT && fsr4_frame_ids[frame_slot] &&
         fsr4_backend_ok) {
@@ -4604,7 +3998,7 @@ static VkResult fsr4_dispatch(VkCommandBuffer cmd_buf)
      * initializer/weight payloads), so rebuild before testing enabled state.
      * Without this ordering, the old Performance-only early return made a
      * changed quality cvar silently fall back forever. */
-    if (requested_upscaler() == VKPT_UPSCALER_FSR4 &&
+    if (requested_upscaler() == FFX_VK_SCALER_FSR4_NEURAL &&
         (!fsr4_backend_ok ||
          strcmp(fsr4_shader_tier, display_res_tag()) != 0 ||
          strcmp(fsr4_shader_model, fsr4_requested_model()) != 0 ||
@@ -4855,28 +4249,21 @@ static VkResult fsr4_dispatch(VkCommandBuffer cmd_buf)
     return VK_SUCCESS;
 }
 
-VkResult vkpt_fsr_do(VkCommandBuffer cmd_buf)
+VkResult vkpt_upscaler_do(VkCommandBuffer cmd_buf)
 {
 #ifdef VKPT_FSR3
-    if (unified_sr_is_enabled())
-        return unified_sr_dispatch(cmd_buf);
-    if (dlss_is_enabled())
-        return dlss_dispatch(cmd_buf);
+    const int req = requested_upscaler();
+    if (unified_slot_is_enabled(req))
+        return unified_slot_dispatch(cmd_buf, req);
     if (xess_is_enabled())
         return xess_dispatch(cmd_buf);
-    if (sgsr2_is_enabled())
-        return sgsr2_dispatch(cmd_buf);
-    if (nis_is_enabled())
-        return nis_dispatch(cmd_buf);
     if (fsr3_315_is_enabled())
         return fsr3_315_dispatch(cmd_buf);
-    if (fsr3_is_enabled())
-        return fsr3_dispatch(cmd_buf);
 #endif
     return fsr4_dispatch(cmd_buf);
 }
 
-VkResult vkpt_fsr_final_blit(VkCommandBuffer cmd_buf, bool warp)
+VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp)
 {
     return vkpt_final_blit(cmd_buf, VKPT_IMG_TAA_OUTPUT,
                            qvk.extent_unscaled, false, warp);

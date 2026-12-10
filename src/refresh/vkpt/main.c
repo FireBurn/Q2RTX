@@ -178,8 +178,8 @@ VkptInit_t vkpt_initialization[] = {
 	{ "bloom|",   vkpt_bloom_create_pipelines,         vkpt_bloom_destroy_pipelines,         VKPT_INIT_RELOAD_SHADER,      0 },
 	{ "tonemap",  vkpt_tone_mapping_initialize,        vkpt_tone_mapping_destroy,            VKPT_INIT_DEFAULT,            0 },
 	{ "tonemap|", vkpt_tone_mapping_create_pipelines,  vkpt_tone_mapping_destroy_pipelines,  VKPT_INIT_RELOAD_SHADER,      0 },
-	{ "fsr",      vkpt_fsr_initialize,                 vkpt_fsr_destroy,                     VKPT_INIT_DEFAULT,            0 },
-	{ "fsr|",     vkpt_fsr_create_pipelines,           vkpt_fsr_destroy_pipelines,           VKPT_INIT_SWAPCHAIN_RECREATE
+	{ "upscaler", vkpt_upscaler_initialize,            vkpt_upscaler_destroy,                VKPT_INIT_DEFAULT,            0 },
+	{ "upscaler|",vkpt_upscaler_create_pipelines,      vkpt_upscaler_destroy_pipelines,      VKPT_INIT_SWAPCHAIN_RECREATE
 	                                                                                         | VKPT_INIT_RELOAD_SHADER,      0 },
 	{ "dlss_nr",  vkpt_dlss_nr_initialize,             vkpt_dlss_nr_destroy,                 VKPT_INIT_SWAPCHAIN_RECREATE, 0 },
 
@@ -241,7 +241,7 @@ static inline bool extents_equal(VkExtent2D a, VkExtent2D b)
 static VkExtent2D get_render_extent(void)
 {
 	VkExtent2D result;
-	if (vkpt_fsr_get_exact_render_extent(qvk.extent_unscaled, &result))
+	if (vkpt_upscaler_get_exact_render_extent(qvk.extent_unscaled, &result))
 	{
 		/* Q2RTX traces primary/lighting rays in two half-width checkerboard
 		 * fields, so the engine render width must remain even; recovered
@@ -250,8 +250,8 @@ static VkExtent2D get_render_extent(void)
 		return result;
 	}
 
-	int scale = vkpt_fsr_requested_render_scale();
-	const bool fsr_dynamic_resolution = vkpt_fsr_is_requested() && scale == 0;
+	int scale = vkpt_upscaler_requested_render_scale();
+	const bool fsr_dynamic_resolution = vkpt_upscaler_is_requested() && scale == 0;
 	/* Fixed-ratio FSR models own their exact scale. The explicit FSR4 DRS model
 	 * returns zero here, deliberately restoring the existing bounded profiler
 	 * controller instead of using a static graph at an arbitrary ratio. */
@@ -286,7 +286,7 @@ static VkExtent2D get_render_extent(void)
 static VkExtent2D get_screen_image_extent(void)
 {
 	VkExtent2D result;
-	if (vkpt_fsr_is_requested())
+	if (vkpt_upscaler_is_requested())
 	{
 		/* Fixed-model providers always reconstruct to the display extent.  Ignore
 		 * legacy DRS allocation ranges while one is requested. */
@@ -2912,7 +2912,7 @@ evaluate_taa_settings(const reference_mode_t* ref_mode)
 
 	/* Temporal super resolution replaces Q2RTX's TAA/TAAU and always produces
 	 * a display-resolution scene for the existing post-processing chain. */
-	if (vkpt_fsr_is_enabled())
+	if (vkpt_upscaler_is_enabled())
 	{
 		qvk.effective_aa_mode = AA_MODE_UPSCALE;
 		qvk.extent_taa_output = qvk.extent_unscaled;
@@ -2924,7 +2924,7 @@ evaluate_taa_settings(const reference_mode_t* ref_mode)
 
 	int flt_taa = cvar_flt_taa->integer;
 	// FSR RCAS needs upscaled input; if EASU was disabled, force to TAAU
-	bool force_upscaling = vkpt_fsr_is_enabled() && vkpt_fsr_needs_upscale();
+	bool force_upscaling = vkpt_upscaler_is_enabled() && vkpt_upscaler_needs_upscale();
 	if(force_upscaling)
 	{
 		flt_taa = AA_MODE_UPSCALE;
@@ -2943,7 +2943,7 @@ evaluate_taa_settings(const reference_mode_t* ref_mode)
 		else
 		{
 			qvk.effective_aa_mode = AA_MODE_UPSCALE;
-			if (!vkpt_fsr_is_enabled() || force_upscaling)
+			if (!vkpt_upscaler_is_enabled() || force_upscaling)
 				qvk.extent_taa_output = qvk.extent_unscaled;
 		}
 	}
@@ -3122,7 +3122,7 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	UBO_CVAR_LIST
 #undef UBO_CVAR_DO
 
-	bool fsr_enabled = vkpt_fsr_is_enabled();
+	bool fsr_enabled = vkpt_upscaler_is_enabled();
 
 	if (!ref_mode->enable_denoiser)
 	{
@@ -3205,7 +3205,7 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 		ubo->flt_taa = 0;
 	}
 
-	uint32_t fsr_phases = fsr_enabled ? vkpt_fsr_jitter_phase_count() : NUM_TAA_SAMPLES;
+	uint32_t fsr_phases = fsr_enabled ? vkpt_upscaler_jitter_phase_count() : NUM_TAA_SAMPLES;
 	if ((qvk.effective_aa_mode == AA_MODE_UPSCALE || fsr_enabled) && fsr_phases > 0u)
 	{
 		uint32_t phase_count = max(1u, min((uint32_t)NUM_TAA_SAMPLES, fsr_phases));
@@ -3222,7 +3222,7 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	// Set up constants for FSR
 	if (fsr_enabled)
 	{
-		vkpt_fsr_update_ubo(ubo);
+		vkpt_upscaler_update_ubo(ubo);
 	}
 
 	ubo->first_person_model = cl_player_model->integer == CL_PLAYER_MODEL_FIRST_PERSON;
@@ -3626,9 +3626,9 @@ R_RenderFrame_RTX(refdef_t *fd)
 		vkpt_interleave(post_cmd_buf);
 		vkpt_temporal_mark_inputs_ready();
 
-		if (vkpt_fsr_is_enabled() && !qvk.frame_menu_mode)
+		if (vkpt_upscaler_is_enabled() && !qvk.frame_menu_mode)
 		{
-			VkResult upscaler_result = vkpt_fsr_do(post_cmd_buf);
+			VkResult upscaler_result = vkpt_upscaler_do(post_cmd_buf);
 			temporal_upscaler_ran = upscaler_result == VK_SUCCESS;
 			if (upscaler_result == VK_NOT_READY)
 			{
@@ -3676,7 +3676,7 @@ R_RenderFrame_RTX(refdef_t *fd)
 		if (qvk.framegen_present_active) {
 			bool generated_frame_safe = false;
 			BEGIN_PERF_MARKER(post_cmd_buf, PROFILER_FRAME_GENERATION);
-			VkResult framegen_result = vkpt_fsr_frame_generation_record(post_cmd_buf,
+			VkResult framegen_result = vkpt_upscaler_frame_generation_record(post_cmd_buf,
 				&generated_frame_safe);
 			END_PERF_MARKER(post_cmd_buf, PROFILER_FRAME_GENERATION);
 			if (framegen_result == VK_SUCCESS) {
@@ -3694,7 +3694,7 @@ R_RenderFrame_RTX(refdef_t *fd)
 				/* The real HUDless scene is already complete. Present it on both
 				 * acquired images rather than using a failed/partial generated output. */
 				qvk.framegen_generated_frame_ready = false;
-				vkpt_fsr_frame_generation_publish_status(false,
+				vkpt_upscaler_frame_generation_publish_status(false,
 					"fallback: analytical interpolation rejected this frame");
 				Com_WPrintf("FSR3 FG: interpolation skipped (%s); presenting real frame.\n",
 					qvk_result_to_string(framegen_result));
@@ -3730,7 +3730,7 @@ static void temporal_cvar_changed(cvar_t *self)
 {
 	temporal_frame_valid = false;
 	vkpt_temporal_request_reset(VKPT_TEMPORAL_RESET_SETTINGS_CHANGED);
-	vkpt_fsr_request_reset();
+	vkpt_upscaler_request_reset();
 }
 
 static void projection_cvar_changed(cvar_t *self)
@@ -3857,7 +3857,7 @@ static void drs_process(void)
 	double f = cvar_drs_gain->value * (1.0 - representative_time / target_time) - 1.0;
 
 	int scale = drs_effective_scale;
-	if (cvar_flt_upscaler && cvar_flt_upscaler->integer == 6)
+	if (cvar_flt_upscaler && vkpt_upscaler_uses_unified_drs())
 	{
 		float current_scale_f = (float)drs_effective_scale;
 		float new_scale_f = ffxVkUnifiedSrCalculateDrsScale(
@@ -3944,7 +3944,7 @@ R_BeginFrame_RTX(void)
 		framegen_previous_window_active, framegen_window_active)) {
 		framegen_previous_window_active = framegen_window_active;
 		vkpt_temporal_request_reset(VKPT_TEMPORAL_RESET_FOCUS_CHANGED);
-		vkpt_fsr_request_reset();
+		vkpt_upscaler_request_reset();
 	}
 
 	qvk.current_frame_index = qvk.frame_counter % MAX_FRAMES_IN_FLIGHT;
@@ -3960,7 +3960,7 @@ R_BeginFrame_RTX(void)
 	/* The per-slot fence covers the generated and real present submissions.
 	 * Release only the SDK 3.1.6 bridge views associated with this completed
 	 * slot; newer frame IDs may still be queued on the graphics queue. */
-	vkpt_fsr_retire(qvk.current_frame_index);
+	vkpt_upscaler_retire(qvk.current_frame_index);
 
 	bool mode_changed = (qvk.draw_width != r_config.width) || (qvk.draw_height != r_config.height);
 	if (!qvk.swap_chain || mode_changed)
@@ -3976,7 +3976,7 @@ R_BeginFrame_RTX(void)
 	}
 
 	drs_process();
-	if (vkpt_fsr_is_requested() && vkpt_fsr_requested_render_scale() == 0) {
+	if (vkpt_upscaler_is_requested() && vkpt_upscaler_requested_render_scale() == 0) {
 		/* Keep the profiler/controller state and feedback scale consistent with
 		 * the FSR4 DRS input extent clamp in get_render_extent(). */
 		drs_current_scale = min(drs_current_scale, 100);
@@ -3985,10 +3985,10 @@ R_BeginFrame_RTX(void)
 	}
 	if (vkpt_refdef.fd)
 	{
-		int provider_scale = vkpt_fsr_requested_render_scale();
+		int provider_scale = vkpt_upscaler_requested_render_scale();
 		int effective_scale = (drs_effective_scale != 0)
 			? drs_effective_scale : scr_viewsize->integer;
-		if (vkpt_fsr_is_requested() && provider_scale == 0)
+		if (vkpt_upscaler_is_requested() && provider_scale == 0)
 			effective_scale = min(effective_scale, 100);
 		vkpt_refdef.fd->feedback.resolution_scale = provider_scale > 0
 			? provider_scale : effective_scale;
@@ -4035,7 +4035,7 @@ R_BeginFrame_RTX(void)
 	const bool framegen_present_was_active = qvk.framegen_present_active;
 	qvk.framegen_present_active = framegen_present_requested && framegen_window_active && !qvk.frame_menu_mode &&
 		qvk.num_swap_chain_images >= qvk.framegen_required_swap_chain_images &&
-		vkpt_fsr_frame_generation_prepare_present();
+		vkpt_upscaler_frame_generation_prepare_present();
 	/* A frame-slot fence proves the render submissions completed, but a WSI
 	 * present wait can still own the previous mode's binary semaphore. On the
 	 * one ordinary↔generated transition (menu, rate gate, or user toggle), wait
@@ -4045,25 +4045,25 @@ R_BeginFrame_RTX(void)
 	if (ffxVkFrameGenerationTransitionNeedsQuiescence(
 		framegen_present_was_active, qvk.framegen_present_active) ||
 		(qvk.framegen_present_active &&
-		 vkpt_fsr_frame_generation_reset_pending())) {
+		 vkpt_upscaler_frame_generation_reset_pending())) {
 		_VK(vkQueueWaitIdle(qvk.queue_graphics));
 	}
 	if (!cvar_flt_frame_generation || cvar_flt_frame_generation->integer == 0)
-		vkpt_fsr_frame_generation_publish_status(false, "off");
+		vkpt_upscaler_frame_generation_publish_status(false, "off");
 	else if (temporal_debug_requested)
-		vkpt_fsr_frame_generation_publish_status(false,
+		vkpt_upscaler_frame_generation_publish_status(false,
 			"suspended: temporal input debug view active");
 	else if (qvk.frame_menu_mode)
-		vkpt_fsr_frame_generation_publish_status(false,
+		vkpt_upscaler_frame_generation_publish_status(false,
 			"paused/menu frame: analytical frame generation suspended");
 	else if (!framegen_window_active)
-		vkpt_fsr_frame_generation_publish_status(false,
+		vkpt_upscaler_frame_generation_publish_status(false,
 			"suspended: window inactive");
 	else if (qvk.num_swap_chain_images < qvk.framegen_required_swap_chain_images)
-		vkpt_fsr_frame_generation_publish_status(false,
+		vkpt_upscaler_frame_generation_publish_status(false,
 			"fallback: surface did not provide minImageCount+2 swapchain images");
-	else if (!qvk.framegen_present_active && !vkpt_fsr_frame_generation_is_ready())
-		vkpt_fsr_frame_generation_publish_status(false,
+	else if (!qvk.framegen_present_active && !vkpt_upscaler_frame_generation_is_ready())
+		vkpt_upscaler_frame_generation_publish_status(false,
 			"fallback: upscaler/frame-generation temporal contract unavailable");
 	qvk.framegen_generated_frame_ready = false;
 	qvk.framegen_acquired_pair = (FfxVkFrameGenerationAcquiredPair) { 0 };
@@ -4097,7 +4097,7 @@ R_BeginFrame_RTX(void)
 			}
 			qvk.current_swap_chain_image_index = pair.generatedImageIndex;
 			qvk.framegen_present_active = false;
-			vkpt_fsr_frame_generation_publish_status(false,
+			vkpt_upscaler_frame_generation_publish_status(false,
 				"fallback: no second swapchain image available");
 		} else {
 			qvk.framegen_acquired_pair = pair;
@@ -4263,7 +4263,7 @@ R_EndFrame_RTX(void)
 		if (temporal_debug_active)
 			temporal_debug_image_view = qvk.images_views[temporal_debug_image];
 		else
-			temporal_debug_active = vkpt_fsr_debug_select(
+			temporal_debug_active = vkpt_upscaler_debug_select(
 				&temporal_debug_image_view, &temporal_debug_extent,
 				&temporal_debug_view, NULL, 0);
 	}
@@ -4381,7 +4381,7 @@ R_EndFrame_RTX(void)
 			vkpt_temporal_debug_blit_view(cmd_buf, temporal_debug_image_view,
 				temporal_debug_extent, temporal_debug_view);
 		}
-		else if (vkpt_fsr_is_enabled() && !qvk.frame_menu_mode)
+		else if (vkpt_upscaler_is_enabled() && !qvk.frame_menu_mode)
 		{
 			vkpt_final_blit_with_descriptor_slot(cmd_buf, VKPT_IMG_TAA_OUTPUT,
 				qvk.extent_unscaled, false, waterwarp, 0,
@@ -4478,13 +4478,13 @@ R_EndFrame_RTX(void)
 		(res_present == VK_SUCCESS || res_present == VK_SUBOPTIMAL_KHR)) {
 		/* This is the first point at which "active" means that an actual
 		 * interpolated frame and its following real frame both reached WSI. */
-		vkpt_fsr_frame_generation_publish_status(true,
+		vkpt_upscaler_frame_generation_publish_status(true,
 			cvar_flt_frame_generation_backend &&
 			cvar_flt_frame_generation_backend->integer == 1
 				? "FSR3 3.1.6 FI/OF frame generation active (FIFO pacing)"
 				: "FSR3 1.1.4 frame generation active (FIFO pacing)");
 	} else if (qvk.framegen_present_active && qvk.framegen_generated_frame_ready) {
-		vkpt_fsr_frame_generation_publish_status(false,
+		vkpt_upscaler_frame_generation_publish_status(false,
 			"fallback: generated or real present was rejected");
 	}
 	vkpt_temporal_end_frame(
@@ -4648,7 +4648,7 @@ R_Init_RTX(bool total)
 	cvar_tm_blend_enable = Cvar_Get("tm_blend_enable", "1", CVAR_ARCHIVE);
 
 	drs_init();
-	vkpt_fsr_init_cvars();
+	vkpt_upscaler_init_cvars();
 
 	// Minimum NVIDIA driver version - this is a cvar in case something changes in the future,
 	// and the current test no longer works.
@@ -4733,7 +4733,8 @@ R_Init_RTX(bool total)
 	Cmd_AddCommand("reload_textures", (xcommand_t)&vkpt_reload_textures);
 	Cmd_AddCommand("show_pvs", (xcommand_t)&vkpt_show_pvs);
 	Cmd_AddCommand("next_sun", (xcommand_t)&vkpt_next_sun_preset);
-	Cmd_AddCommand("fsr_diagnostics", (xcommand_t)&vkpt_fsr_print_diagnostics);
+	Cmd_AddCommand("upscaler_diagnostics", (xcommand_t)&vkpt_upscaler_print_diagnostics);
+	Cmd_AddCommand("fsr_diagnostics", (xcommand_t)&vkpt_upscaler_print_diagnostics);
 	Cmd_AddCommand("temporal_test_camera_cut", (xcommand_t)&vkpt_temporal_test_camera_cut);
 
 	vkpt_fog_init();
@@ -4883,7 +4884,7 @@ IMG_ReadPixels_RTX(screenshot_t *s)
 			if (debug_active)
 				debug_image_view = qvk.images_views[debug_image];
 			else
-				debug_active = vkpt_fsr_debug_select(&debug_image_view, &debug_extent,
+				debug_active = vkpt_upscaler_debug_select(&debug_image_view, &debug_extent,
 					&debug_view, NULL, 0);
 		}
 		if (debug_active) {

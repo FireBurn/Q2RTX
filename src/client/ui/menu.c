@@ -1881,8 +1881,10 @@ void Menu_Init(menuFrameWork_t *menu)
         menuCommon_t *common = menu->items[i];
         menuCondition_t *condition = &common->condition;
         if (condition->cvar || common->visible) {
-            bool visible = !condition->cvar ||
-                ((condition->cvar->integer == condition->value) == condition->equals);
+            bool matched = !condition->cvar || (condition->is_numeric
+                ? (condition->cvar->integer == condition->value)
+                : (!Q_stricmp(condition->cvar->string, condition->value_str)));
+            bool visible = !condition->cvar || (matched == condition->equals);
             if (common->visible)
                 visible = visible && common->visible(common);
             if (visible)
