@@ -86,7 +86,7 @@ begin resolution
     title "Resolution Scaling"
     background #212F3CD0
     style --compact
-    ifeq flt_upscaler 0
+    ifeq flt_upscaler off
         range -f "%.0f%%" --status "Used by Q2RTX fallback when dynamic resolution is off." "fixed resolution scale" viewsize 25 200 5
         action "dynamic resolution..." pushmenu dynamic_resolution
     endif
@@ -222,11 +222,22 @@ begin temporal_settings
     scaler_settings
     static --width 52 --status "Actual active provider or fallback reason, reported by the renderer." \
         "active state" flt_upscaler_reason
-    ifeq flt_upscaler 0
+    ifeq flt_upscaler off
         pairs "fallback anti-aliasing" flt_taa "none" 0 "Q2RTX temporal AA" 1 "Q2RTX temporal upscaling" 2
         action "resolution scaling..." pushmenu resolution
     endif
+    action "neural rendering (DLSS 5)..." pushmenu neural_rendering_settings
     action "temporal diagnostics..." pushmenu temporal_diagnostics
+    action "back" popmenu
+end
+
+begin neural_rendering_settings
+    title "Neural Rendering (DLSS 5)"
+    background #212F3CD0
+    style --compact
+    dlss_nr_settings
+    static --width 52 --status "Active DLSS 5 Neural Rendering tier or exact unavailable reason." \
+        "active state" flt_dlss_nr_reason
     action "back" popmenu
 end
 

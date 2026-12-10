@@ -43,14 +43,14 @@ def verify(menu_path: Path, source_path: Path) -> None:
             raise ValueError(f"diagnostics row order is not stable: {label}")
         previous = position
         if f'"{cvar}"' not in source:
-            raise ValueError(f"read-only cvar missing from fsr.c: {cvar}")
+            raise ValueError(f"read-only cvar missing from {source_path.name}: {cvar}")
         if f'"{default}"' not in source:
             raise ValueError(f"concise cvar default missing: {cvar}")
 
     # FSR3 is optional at compile time. A request for it must fail closed when
     # omitted, not reach the independent FSR4-v07 resolver by fall-through.
     resolver_guards = (
-        "if (requested != VKPT_UPSCALER_FSR4)",
+        "if (requested != FFX_VK_SCALER_FSR4_NEURAL)",
         '"fallback: requested FSR3 is not compiled"',
     )
     for guard in resolver_guards:

@@ -84,8 +84,10 @@ def verify(menu_path: Path) -> None:
         "image_tuning": ("fallback anti-aliasing",),
         "temporal_settings": (
             "scaler_settings",
+            "neural rendering (DLSS 5)...",
             "temporal diagnostics...",
         ),
+        "neural_rendering_settings": ("dlss_nr_settings",),
         "upscaler_tuning": ("model and settings...",),
         "frame_generation_settings": ("frame generation", "FSR3 FG scheduler"),
         "resolution": ("fixed resolution scale",),
@@ -107,21 +109,27 @@ def verify(menu_path: Path) -> None:
     if any("flt_fsr" in line or '"temporal upscaler"' in line for line in temporal):
         raise ValueError("model options must not be duplicated in the menu script")
 
+    neural = menu_block(menu, "neural_rendering_settings")
+    if neural.count("dlss_nr_settings") != 1:
+        raise ValueError("DLSS 5 NR selector and options must come from the shared catalog")
+    if any("flt_dlss_nr_" in line and "flt_dlss_nr_reason" not in line for line in neural):
+        raise ValueError("DLSS 5 NR options must not be duplicated in the menu script")
+
     # Engine controls must carry a runtime condition, not merely explanatory
     # help text. The menu parser supports a single (non-nested) condition.
     expected_conditions = {
         "flt_fsr3_sharpening": {
-            "ifeq flt_upscaler 1",
-            "ifeq flt_upscaler 3",
-            "ifeq flt_upscaler 4",
-            "ifeq flt_upscaler 5",
-            "ifeq flt_upscaler 6",
+            "ifeq flt_upscaler fsr314",
+            "ifeq flt_upscaler fsr315",
+            "ifeq flt_upscaler xess",
+            "ifeq flt_upscaler dlss",
+            "ifeq flt_upscaler auto",
         },
-        "flt_fsr4_sharpening": {"ifeq flt_upscaler 2"},
-        "flt_fsr4_auto_exposure": {"ifeq flt_upscaler 2"},
-        "flt_fsr4_dynamic_resolution": {"ifeq flt_upscaler 2"},
-        "viewsize": {"ifeq flt_upscaler 0"},
-        "flt_fsr_quality": {"ifneq flt_upscaler 0"},
+        "flt_fsr4_sharpening": {"ifeq flt_upscaler fsr4"},
+        "flt_fsr4_auto_exposure": {"ifeq flt_upscaler fsr4"},
+        "flt_fsr4_dynamic_resolution": {"ifeq flt_upscaler fsr4"},
+        "viewsize": {"ifeq flt_upscaler off"},
+        "flt_fsr_quality": {"ifneq flt_upscaler off"},
     }
     for name in ("resolution", "upscaler_tuning"):
         condition = None

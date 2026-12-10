@@ -708,8 +708,22 @@ static void Parse_If(menuFrameWork_t *menu, bool equals)
 		return;
 	}
 
+	const char *arg = Cmd_Argv(2);
+	const char *p = (arg[0] == '+' || arg[0] == '-') ? arg + 1 : arg;
+	bool is_num = (*p != '\0');
+	while (*p) {
+		if (!Q_isdigit(*p)) {
+			is_num = false;
+			break;
+		}
+		p++;
+	}
+
 	menu->current_condition.cvar = Cvar_WeakGet(Cmd_Argv(1));
-	menu->current_condition.value = Q_atoi(Cmd_Argv(2));
+	menu->current_condition.value = Q_atoi(arg);
+	Q_strlcpy(menu->current_condition.value_str, arg,
+	          sizeof(menu->current_condition.value_str));
+	menu->current_condition.is_numeric = is_num;
 	menu->current_condition.equals = equals;
 }
 
@@ -774,6 +788,8 @@ static bool Parse_File(const char *path, int depth)
                     Parse_Pairs(menu);
                 } else if (!strcmp(cmd, "scaler_settings")) {
                     UI_AddScalerSettings(menu);
+                } else if (!strcmp(cmd, "dlss_nr_settings")) {
+                    UI_AddNeuralRenderSettings(menu);
                 } else if (!strcmp(cmd, "range")) {
                     Parse_Range(menu);
                 } else if (!strcmp(cmd, "action")) {

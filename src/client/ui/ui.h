@@ -93,6 +93,8 @@ typedef enum {
 typedef struct menuCondition_s {
 	cvar_t *cvar;
 	int value;
+	char value_str[64];
+	bool is_numeric;
 	bool equals;
 } menuCondition_t;
 
@@ -163,6 +165,7 @@ typedef struct menuCommon_s {
 } menuCommon_t;
 
 void UI_AddScalerSettings(menuFrameWork_t *menu);
+void UI_AddNeuralRenderSettings(menuFrameWork_t *menu);
 
 typedef struct menuField_s {
     menuCommon_t generic;

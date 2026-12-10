@@ -265,7 +265,7 @@ SET(SRC_VKPT
 	refresh/vkpt/cameras.c
 	refresh/vkpt/dlss_nr.c
 	refresh/vkpt/freecam.c
-	refresh/vkpt/fsr.c
+	refresh/vkpt/upscaler.c
 	refresh/vkpt/main.c
 	refresh/vkpt/material.c
 	refresh/vkpt/matrix.c
@@ -305,12 +305,12 @@ IF(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_temporal_provider_status.py
                 ${CMAKE_SOURCE_DIR}/baseq2/q2rtx.menu
-                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr.c)
+                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/upscaler.c)
         add_test(NAME framegen_target_isolation
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr4/tests/verify_framegen_target_isolation.py
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/shader/global_textures.h
-                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/fsr.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/upscaler.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/refresh/vkpt/main.c)
     endif()
 ENDIF()
