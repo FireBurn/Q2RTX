@@ -162,7 +162,7 @@ def generate_markdown_report(results, gpu_info, resolutions, output_path):
         f.write("## Verification and Validation Insights\n\n")
         f.write("1. **Zero Proprietary Drivers/Windows DLLs**: All 6 upscaler paths execute directly within native Vulkan 1.3 without DX12 proxies or Wine dependencies.\n")
         f.write("2. **Provider-Neutral Shader Architecture**: Intel XeSS and DLSS / d4r compute passes leverage open SPIR-V kernels with hardware DP4a and WMMA acceleration.\n")
-        f.write("3. **Unified Super Resolution API**: The single-line umbrella API (`ffx-vulkan::unified-sr`) accurately queries GPU capabilities and auto-selects the optimal path for any downstream game engine.\n")
+        f.write("3. **Unified Super Resolution API**: The single-line umbrella API (`UniversalScalers::unified-sr`) accurately queries GPU capabilities and auto-selects the optimal path for any downstream game engine.\n")
 
     print(f"\n[+] Benchmark report written to: {output_path}")
 

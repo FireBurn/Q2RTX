@@ -21,7 +21,7 @@ Normalization steps applied to extracted SPIR-V modules:
      image reads/samples and writes so every module passes spirv-val --target-env vulkan1.3
      (VUID-StandaloneSpirv-OpTypeImage-04656).
   3. Normalize OpEntryPoint name to "main" and remap descriptor bindings onto the
-     compact ffx-vulkan FSR4 descriptor layout:
+     compact UniversalScalers-Vulkan FSR4 descriptor layout:
        - Full passes (pre, post, rcas, spd_auto_exposure):
            bindings 0..20  : SAMPLED_IMAGE (r_auto_exposure_texture 17 -> 6)
            bindings 21..32 : STORAGE_IMAGE (128+u -> 21+u; rw_rcas_output 11 -> 32)

@@ -799,7 +799,7 @@ VkResult vkpt_asvgf_gradient_reproject(VkCommandBuffer cmd_buf);
 void vkpt_temporal_request_reset(uint32_t reasons);
 /* Developer regression hook: queue a provider-visible camera-cut reset without
  * changing game state. The pure transform classifier is covered separately by
- * ffx-vulkan::temporal-lifecycle boundary tests. */
+ * UniversalScalers::temporal-lifecycle boundary tests. */
 void vkpt_temporal_test_camera_cut(void);
 void vkpt_temporal_begin_frame(float frame_time_seconds, bool q2_history_valid,
 	bool render_world, bool denoised);

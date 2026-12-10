@@ -942,19 +942,19 @@ Generation additionally require compatible RX 9000-class hardware. They are
 shown in the Video menu's **temporal diagnostics...** page and are not
 selectable settings.
 
-For third-party Vulkan developers, `extern/ffx-vulkan` exports standalone,
+For third-party Vulkan developers, `extern/UniversalScalers-Vulkan` exports standalone,
 zero-dependency Vulkan targets:
-- `ffx-vulkan::unified-sr`: Unified Super Resolution umbrella API that queries
+- `UniversalScalers::unified-sr`: Unified Super Resolution umbrella API that queries
   GPU vendor/tier (Generic Compute, DP4a, WMMA/FP8, Tensor Cores) and selects
-  the optimal upscaler (see `extern/ffx-vulkan/INTEGRATION_GUIDE.md`).
-- `ffx-vulkan::xess-contract`: Intel XeSS 2/3 contract modeling the 14-dispatch
+  the optimal upscaler (see `extern/UniversalScalers-Vulkan/INTEGRATION_GUIDE.md`).
+- `UniversalScalers::xess-contract`: Intel XeSS 2/3 contract modeling the 14-dispatch
   U-Net convolutional pipeline and DP4a cross-vendor execution.
-- `ffx-vulkan::dlss-contract`: NVIDIA DLSS and AMD `countervolts/d4r` contract
+- `UniversalScalers::dlss-contract`: NVIDIA DLSS and AMD `countervolts/d4r` contract
   supporting native Swin WMMA layers, FP8 math, and zero-copy external VRAM handles.
-- `ffx-vulkan::mlframegen-contract`: AMD ML Frame Generation 4.0.1 contract modeling
+- `UniversalScalers::mlframegen-contract`: AMD ML Frame Generation 4.0.1 contract modeling
   bidirectional neural motion vectors, multi-frame interpolation multipliers (2x, 3x, 4x),
   hardware execution tiers (Generic Compute, DP4a, WMMA/FP8, Tensor Cores), and WSI presentation.
-- `ffx-vulkan::framegeneration-presenter-policy`: VRR presentation policy
+- `UniversalScalers::framegeneration-presenter-policy`: VRR presentation policy
   selecting `VK_PRESENT_MODE_FIFO_RELAXED_KHR` when VSync is off to avoid
   frametime quantization drops on Adaptive Sync / VRR monitors.
 
@@ -1010,12 +1010,13 @@ cvar.
 
 ### Reusable Vulkan Upscaling, d4r, and DLSS 5 Architecture
 
-Q2RTX's vendor-neutral reconstruction architecture is split into standalone CMake components under `extern/ffx-vulkan/` suitable for any Vulkan 1.2+ engine:
+Q2RTX's vendor-neutral reconstruction architecture is split into standalone CMake components under `extern/UniversalScalers-Vulkan/` suitable for any Vulkan 1.2+ engine:
 
-- **`ffx-vulkan::dlss-contract`**: Public C11/C++ contract (`ffx_vk_dlss_contract.h`) modeling DLSS 3 CNN (Model E), DLSS 4 Swin Transformer (Model K), DLSS 4.5 Transformer (Models M & L), and DLSS 5 Neural Rendering (DLSSNR). Supports [countervolts/d4r](https://github.com/countervolts/d4r) RDNA3/RDNA4 execution (AMD WMMA acceleration, native Swin encoders, accuracy mode, zero-copy VRAM interop with POSIX opaque FD and Win32 HANDLEs, and native FP8 arithmetic on RDNA4 `gfx120x` and Blackwell `sm_120`), and DLSS 5 multi-channel neural signals (direct/indirect radiance, first-lobe hit distances, dominant blocker distance, and `WEIGHTS_HT` tensor storage buffers).
-- **`ffx-vulkan::effects`**: Consolidated export of FSR 3.1.4, FSR 3.1.5, FSR 3.1.6 Optical Flow + Frame Interpolation, and experimental source-v07 FSR4 INT8/DOT4 upscaling.
-- **`ffx-vulkan::rayregeneration-contract`**: Provider-neutral validation and specification of dense and checkerboard radiance, hit distances, dominant light blocker distances, and material signals for neural denoising.
-- **`ffx-vulkan::framegeneration-presenter-policy`**: Swapchain pacing, multi-acquire coordination, and immutable present plans for paired generated-real presentation.
+- **`UniversalScalers::dlss-contract`**: Public C11/C++ contract (`ffx_vk_dlss_contract.h`) modeling DLSS 3 CNN (Model E), DLSS 4 Swin Transformer (Model K), DLSS 4.5 Transformer (Models M & L), and DLSS 5 Neural Rendering (DLSSNR). Supports [countervolts/d4r](https://github.com/countervolts/d4r) RDNA3/RDNA4 execution (AMD WMMA acceleration, native Swin encoders, accuracy mode, zero-copy VRAM interop with POSIX opaque FD and Win32 HANDLEs, and native FP8 arithmetic on RDNA4 `gfx120x` and Blackwell `sm_120`), and DLSS 5 multi-channel neural signals (direct/indirect radiance, first-lobe hit distances, dominant blocker distance, and `WEIGHTS_HT` tensor storage buffers).
+- **`UniversalScalers::dlss-nr`**: Card-agnostic 3-tier DLSS 5 Neural Rendering runtime (Wave32 software MMA for RDNA2+, FP16 CoopMat, and FP8 CoopMat).
+- **`UniversalScalers::effects`**: Consolidated export of FSR 3.1.4, FSR 3.1.5, FSR 3.1.6 Optical Flow + Frame Interpolation, experimental source-v07 FSR4 INT8/DOT4 upscaling, SGSR 2, NIS, and DLSS 5 NR.
+- **`UniversalScalers::rayregeneration-contract`**: Provider-neutral validation and specification of dense and checkerboard radiance, hit distances, dominant light blocker distances, and material signals for neural denoising.
+- **`UniversalScalers::framegeneration-presenter-policy`**: Swapchain pacing, multi-acquire coordination, and immutable present plans for paired generated-real presentation.
 
 #### `gr_enable`
 Enables the god rays (volumetric lighting) effect. Default value is 1.
