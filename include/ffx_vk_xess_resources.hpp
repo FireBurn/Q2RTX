@@ -2,6 +2,7 @@
 // Experimental recovered-graph resource ownership on a borrowed Vulkan device.
 #pragma once
 #include <vulkan/vulkan.h>
+#include "ffx_vk_memory_utils.h"
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -43,8 +44,8 @@ class XeSSResources final {
         if(result!=VK_SUCCESS) throw XeSSVulkanError(result);
     }
     uint32_t memoryType(uint32_t bits,VkMemoryPropertyFlags flags) const {
-        for(uint32_t i=0;i<memory_.memoryTypeCount;++i)
-            if((bits&(1u<<i)) && (memory_.memoryTypes[i].propertyFlags&flags)==flags) return i;
+        const uint32_t index=ffxVkSelectMemoryTypeIndex(&memory_,bits,flags,VK_FALSE,nullptr);
+        if(index!=UINT32_MAX) return index;
         throw std::runtime_error("XeSS required memory type unavailable");
     }
 public:

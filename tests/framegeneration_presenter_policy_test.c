@@ -198,6 +198,22 @@ int main(void)
         CHECK(plan4x.interpolationPhases[2] == 0.75f);
         CHECK(plan4x.interpolationPhases[3] == 1.0f);
 
+        /* Test 5x and 6x multi-frame plans (DLSS 4.5 / XeSS 3.0 cadence) */
+        const uint32_t indices6x[] = { 0, 1, 2, 3, 4, 5 };
+        const VkSemaphore sems6x[] = {
+            (VkSemaphore)(uintptr_t)1, (VkSemaphore)(uintptr_t)2, (VkSemaphore)(uintptr_t)3,
+            (VkSemaphore)(uintptr_t)4, (VkSemaphore)(uintptr_t)5, (VkSemaphore)(uintptr_t)6
+        };
+        FfxVkFrameGenerationMultiPresentPlan plan6x;
+        CHECK(ffxVkFrameGenerationRequiredImageCountMulti(3, 6, true) == 9);
+        CHECK(ffxVkFrameGenerationBuildMultiPresentPlan(5, indices6x, sems6x, 5, true, false, &plan6x));
+        CHECK(plan6x.slotCount == 5 && plan6x.multiplier == 5);
+        CHECK(plan6x.slots[3].useInterpolatedScene && !plan6x.slots[4].useInterpolatedScene);
+        CHECK(ffxVkFrameGenerationBuildMultiPresentPlan(6, indices6x, sems6x, 6, true, false, &plan6x));
+        CHECK(plan6x.slotCount == 6 && plan6x.multiplier == 6);
+        CHECK(plan6x.slots[4].useInterpolatedScene && !plan6x.slots[5].useInterpolatedScene);
+        CHECK(plan6x.interpolationPhases[5] == 1.0f);
+
         /* Test duplicate index rejection */
         const uint32_t dupIndices[] = { 1, 2, 1 };
         CHECK(!ffxVkFrameGenerationBuildMultiPresentPlan(3, dupIndices, sems3x, 3, true, false, &plan3x));

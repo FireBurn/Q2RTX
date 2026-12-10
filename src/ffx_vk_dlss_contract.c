@@ -84,7 +84,7 @@ FfxVkPortableResult ffxVkDlssValidateCreateInfo(
         accumulated |= FFX_VK_DLSS_VALIDATION_CONTRACT_VERSION;
     }
 
-    if (createInfo->model > FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING) {
+    if (createInfo->model > FFX_VK_DLSS_MODEL_4_5_RR_TRANSFORMER_F) {
         accumulated |= FFX_VK_DLSS_VALIDATION_UNSUPPORTED_MODEL;
     }
 
@@ -115,7 +115,7 @@ FfxVkPortableResult ffxVkDlssValidateCreateInfo(
             uint32_t version = 0, modelFamily = 0;
             memcpy(&version, bytes + 8, sizeof(version));
             memcpy(&modelFamily, bytes + 12, sizeof(modelFamily));
-            if (version != 1 || modelFamily > FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING) {
+            if (version != 1 || modelFamily > FFX_VK_DLSS_MODEL_4_5_RR_TRANSFORMER_F) {
                 accumulated |= FFX_VK_DLSS_VALIDATION_MODEL_CONTAINER_INVALID;
             } else if (createInfo->model == FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING) {
                 accumulated |= FFX_VK_DLSS_VALIDATION_MODEL_CONTAINER_INVALID;
@@ -379,6 +379,10 @@ const char* ffxVkDlssGetModelName(FfxVkDlssModel model) {
         return "DLSS 4.5 Ultra Performance (Model L)";
     case FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING:
         return "DLSS 5 Neural Rendering (DLSSNR)";
+    case FFX_VK_DLSS_MODEL_4_SWIN_J:
+        return "DLSS 4 Legacy Transformer (Model J)";
+    case FFX_VK_DLSS_MODEL_4_5_RR_TRANSFORMER_F:
+        return "DLSS 4.5 Ray Reconstruction Transformer (Preset F)";
     default:
         return "DLSS Unknown Model";
     }
@@ -396,6 +400,38 @@ const char* ffxVkDlssGetArchName(FfxVkDlssGpuArch arch) {
         return "Vulkan Cooperative Matrix";
     default:
         return "Unknown Architecture";
+    }
+}
+
+FfxVkDlssModel ffxVkDlssRecommendedModelForPreset(FfxVkDlssPreset preset) {
+    switch (preset) {
+    case FFX_VK_DLSS_PRESET_ULTRA_PERFORMANCE:
+        return FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_L;
+    case FFX_VK_DLSS_PRESET_PERFORMANCE:
+        return FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M;
+    case FFX_VK_DLSS_PRESET_BALANCED:
+    case FFX_VK_DLSS_PRESET_QUALITY:
+    case FFX_VK_DLSS_PRESET_DLAA:
+    default:
+        return FFX_VK_DLSS_MODEL_4_SWIN_K;
+    }
+}
+
+static float dlss_sharpness_for_model(FfxVkDlssModel model) {
+    switch (model) {
+    case FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_L:
+        return 0.45f;
+    case FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M:
+        return 0.38f;
+    case FFX_VK_DLSS_MODEL_3_CNN_E:
+        return 0.15f;
+    case FFX_VK_DLSS_MODEL_4_SWIN_J:
+        return 0.22f;
+    case FFX_VK_DLSS_MODEL_4_5_RR_TRANSFORMER_F:
+        return 0.20f;
+    case FFX_VK_DLSS_MODEL_4_SWIN_K:
+    default:
+        return 0.25f;
     }
 }
 
@@ -738,6 +774,22 @@ FfxVkPortableResult ffxVkDlssPipelineSetModel(
 
     pipeline->hasPretrainedWeights = true;
     pipeline->weightsSizeBytes = modelContainerSizeBytes;
+    if (memcmp(bytes, "DLSSMOD1", 8) == 0) {
+        uint32_t modelFamily = 0;
+        memcpy(&modelFamily, bytes + 12, sizeof(modelFamily));
+        if (modelFamily <= FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING)
+            pipeline->activeModel = (FfxVkDlssModel)modelFamily;
+    }
+    return FFX_VK_PORTABLE_OK;
+}
+
+FfxVkPortableResult ffxVkDlssPipelineSetActiveModel(
+    FfxVkDlssPipeline* pipeline,
+    FfxVkDlssModel model)
+{
+    if (!pipeline || model > FFX_VK_DLSS_MODEL_5_NEURAL_RENDERING)
+        return FFX_VK_PORTABLE_ERROR_INVALID_ARGUMENT;
+    pipeline->activeModel = model;
     return FFX_VK_PORTABLE_OK;
 }
 
@@ -801,7 +853,7 @@ FfxVkPortableResult ffxVkDlssExecuteDispatch(
     pc.jitterOffset[1] = dispatchInfo->jitterOffset.y;
     pc.motionVectorScale[0] = dispatchInfo->motionVectorScale.x;
     pc.motionVectorScale[1] = dispatchInfo->motionVectorScale.y;
-    pc.sharpness = 0.25f;
+    pc.sharpness = dlss_sharpness_for_model(pipeline->activeModel);
     pc.preExposure = dispatchInfo->preExposure > 0.0f ? dispatchInfo->preExposure : 1.0f;
     pc.resetHistory = dispatchInfo->frameReset ? 1u : 0u;
     pc.flags = dispatchInfo->flags;
@@ -1044,7 +1096,7 @@ FfxVkPortableResult ffxVkDlssExecuteMultiPassDispatch(
         pc3.jitterOffset[1] = dispatchInfo->jitterOffset.y;
         pc3.motionVectorScale[0] = dispatchInfo->motionVectorScale.x;
         pc3.motionVectorScale[1] = dispatchInfo->motionVectorScale.y;
-        pc3.sharpness = 0.25f;
+        pc3.sharpness = dlss_sharpness_for_model(pipeline->activeModel);
         pc3.preExposure = dispatchInfo->preExposure > 0.0f ? dispatchInfo->preExposure : 1.0f;
         pc3.resetHistory = dispatchInfo->frameReset ? 1u : 0u;
         pc3.flags = dispatchInfo->flags;

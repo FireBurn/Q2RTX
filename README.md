@@ -1,6 +1,6 @@
 # UniversalScalers-Vulkan
 
-A modern, vendor-neutral, portable Vulkan Super Resolution and Frame Generation framework uniting **AMD FidelityFX (FSR 3 & official FSR 4.1.2 with native RDNA2 support)**, **Intel XeSS (2.0.2 Quality U-Net)**, and **NVIDIA DLSS (DLSS 4 / d4r Model K Swin Transformer)** across all GPU architectures without proprietary runtime locks or DirectX/Wine dependencies.
+A modern, vendor-neutral, portable Vulkan Super Resolution and Frame Generation framework uniting **AMD FidelityFX (FSR 3.1.6 & official FSR 4.1.2 with native RDNA2 support)**, **Intel XeSS (2.0.2 / 3.0.2)**, **NVIDIA DLSS (4.5 Presets E/J/K/M/L, RR Preset F, FG 5x/6x via Open/d4r)**, **Qualcomm SGSR 2**, and **NVIDIA Image Scaling v1.0.3 (NIS)** across all GPU architectures without proprietary runtime locks or DirectX/Wine dependencies.
 
 Standalone repository: <https://github.com/FireBurn/UniversalScalers-Vulkan>. The same tree is vendored by Quake II RTX for its reference integration.
 
@@ -61,7 +61,16 @@ The project delivers a clean, unified Vulkan compute implementation for real-tim
    - Single-header entrypoint [`ffx_vk_all_scalers.h`](include/ffx_vk_all_scalers.h) providing unified capability discovery, GPU tier classification, and turnkey dispatch routing.
    - Header-only UI option catalog ([`ffx_vk_scaler_catalog.h`](include/ffx_vk_scaler_catalog.h)) with per-model option filtering and visibility gates.
 
-5. **Multi-Frame Generation & WSI Policy**:
+5. **NVIDIA DLSS 5 Neural Rendering (`ffx-vulkan::dlss-nr`) — Card-Agnostic (RDNA2+)**:
+   - Reusable native Vulkan neural-rendering & color/detail stylization pipeline adapting the MIT-licensed `mochizuki0323/DLSSNR-AMD` runtime and Swin/ViT compute kernels (`Copyright (c) 2026 mochizuki0323`).
+   - **3-Tier Hardware Dispatch**:
+     - Tier 2 (`CoopMat FP8`): `VK_KHR_cooperative_matrix` + `VK_EXT_shader_float8` (AMD RDNA4, NVIDIA Blackwell) running `CC_SMALL_FP8` / `CC_SILVER_AARDWOLD`.
+     - Tier 1 (`CoopMat FP16`): `VK_KHR_cooperative_matrix` with FP16 operands and FP32 accumulation (AMD RDNA3, NVIDIA RTX, Intel Arc).
+     - Tier 0 (`Generic Wave32` Software MMA): Pure Vulkan 1.2 Wave32 `subgroupShuffle` 16x16x16 FP16->FP32 matrix multiplication (`NR_SOFT_MMA=1`) requiring no cooperative-matrix or FP8 extensions — enabling live DLSS 5 NR execution on **AMD RDNA2 (RX 6800M)** and other Vulkan 1.2 Wave32 GPUs.
+   - **Clean C11 Public API** ([`ffx_vk_dlss_nr.h`](include/ffx_vk_dlss_nr.h)): Capability probe (`ffxVkDlssNrQueryCapabilities`), context lifecycle (`ffxVkDlssNrContextCreate`/`Destroy`), and in-place HUDless command buffer dispatch (`ffxVkDlssNrDispatch`) supporting linear or sRGB scene color plus optional temporal motion vectors (`Neutral`, `Natural`, `Stylized`, `Vibrant`, `High Contrast`, `Darker`, `Desaturated` presets).
+   - **Offline Weight Extraction** (`tools/dlssnr/extract_model.sh` / `tools/dlssnr/extract_dlssnr_weights.py`): Extracts `.bin` weight packs (such as `CC_SILVER_AARDWOLD.bin` or `CC_SMALL_FP8.bin`) locally from a user-supplied `nvngx_dlssnr.dll` with SHA-256 verification; no proprietary weights are stored in git.
+
+6. **Multi-Frame Generation & WSI Policy**:
    - `ffx-vulkan::framegeneration-presenter-policy`: VRR-aware relaxed FIFO presentation, generated-then-real ordering, and robust multi-frame (2x, 3x, 4x) cadence pacing.
    - `ffx-vulkan::mlframegen-contract`: Neural bidirectional motion vector validation and ML frame interpolation interface.
 
@@ -96,11 +105,12 @@ ctest --test-dir build --output-on-failure
 ```
 
 ### Test Suite Status
-- **Standalone CTests**: **48 / 48 passed** (100%).
+- **Standalone CTests**: **54 / 54 passed** (100%).
 - **Reference Q2RTX CTests**: **6 / 6 passed** (100%).
 - **Python Tool & Container Tests**: **51 / 51 passed** (100% in `tools/ffx_dxil/tests`).
-- **Live Physical GPU Validation**: Verified on **AMD Radeon RX 6800M (RADV NAVI22)** under full `VK_LAYER_KHRONOS_validation` with **0 errors** across all 3 scalers:
+- **Live Physical GPU Validation**: Verified on **AMD Radeon RX 6800M (RADV NAVI22)** under full `VK_LAYER_KHRONOS_validation` with **0 errors** across all 4 neural/analytical scalers:
   - FSR 4.1.2 `412_i8_2` Quality (29 passes): 0 errors, 1.20 ms.
+  - DLSS 5 Neural Rendering (`Generic Wave32` FP16 Software MMA): 0 errors.
   - DLSS 4 / d4r Model K (4-stage Swin Transformer): 0 errors, 0.12 ms.
   - XeSS 2.0.2 Quality (14-pass U-Net): 0 errors, 0.82 ms.
 
@@ -547,14 +557,32 @@ The catalog describes implementation status and option applicability.
 runtime contexts, so an unavailable model exposes no tuning controls.
 Consumers supply that mask and report the actual active provider/fallback.
 The catalog fully supports all multi-vendor scalers:
-- **AMD FSR 3.1.4 / 3.1.5** (native analytical temporal reconstruction).
+- **AMD FSR 3.1.4 / 3.1.6** (native analytical temporal reconstruction, updated to AMD FSR SDK v2.4.0).
 - **AMD FSR 4 / 4.1.2** (native Vulkan neural compute pipeline with dynamic pass scheduling).
-- **Intel XeSS 2.0.2** (native 14-pass INT8/DP4a convolutional U-Net with spatial prototype fallback).
-- **NVIDIA DLSS 4 / d4r Model K** (native Vulkan 4-stage Swin Transformer neural pipeline).
-- **Automatic / Unified SR** (dynamic tier detection and DRS governor).
+- **Intel XeSS 2.0.2 / 3.0.2** (native 14-pass INT8/DP4a convolutional U-Net with `Native AA`, `Ultra Quality`, `Ultra Quality Plus`, `Quality`, `Balanced`, `Performance` presets).
+- **NVIDIA DLSS 4.5 / d4r** (native Vulkan 4-stage Swin Transformer neural pipeline supporting Presets K, M, L, legacy J/E + Ray Reconstruction Preset F + 5x/6x Multi-Frame Generation & Preset B UI Recomposition contracts).
+- **Qualcomm SGSR 2** (2-pass temporal compute upscaler, card-agnostic, BSD-3-Clause).
+- **NVIDIA Image Scaling v1.0.3 (NIS)** (single-pass 6-tap directional spatial upscaler & adaptive sharpener, card-agnostic, MIT).
+- **Automatic / Unified SR** (real Vulkan 1.2/1.3 feature + `VK_KHR_cooperative_matrix` probing and DRS governor).
 
 The Unified SR wrapper (`ffx-vulkan::unified-sr`) automatically dispatches
 the optimal active upscaler:
 - On RDNA2+ (DP4a / INT8), it routes to FSR 4 or XeSS INT8 U-Net.
-- On generic compute GPUs, it routes to portable FSR 3.1.4.
-- When Model K container or XeSS weights are bound, native neural reconstruction dispatches dynamically.
+- On generic compute GPUs, it routes to portable FSR 3.1.6, Qualcomm SGSR 2, or NVIDIA NIS.
+- When DLSS or XeSS weights are bound, native neural reconstruction dispatches dynamically.
+
+## Supported & Watchlist Upscalers
+
+| Upscaler | Status in UniversalScalers-Vulkan | Cross-Vendor Vulkan Notes |
+|---|---|---|
+| AMD FSR 3.1.6 (SDK 2.4.0) | **Integrated** (`ffx-vulkan::fsr3-vk-backend-3.1.5`) | Analytical temporal compute; works on all Vulkan 1.2 GPUs |
+| AMD FSR 4.1.2 / v07 | **Integrated** (`ffx-vulkan::fsr4-v07-vulkan`) | Dynamic 29-pass INT8/DP4a graph (works natively on RDNA2 via `tools/extract_fsr412_vk.py`) |
+| NVIDIA DLSS 4.5 / d4r (K/M/L + 5x/6x MFG) | **Integrated** (`ffx-vulkan::dlss-contract`) | 4-stage Swin/DFN compute pipeline across Tensor/WMMA/generic compute |
+| Intel XeSS 2.0.2 / 3.0.2 | **Integrated** (`ffx-vulkan::xess-recovered` / `xess-contract`) | 14-pass INT8/DP4a U-Net + Native AA / Ultra Quality presets |
+| Qualcomm SGSR 2 | **Integrated** (`ffx-vulkan::sgsr2`) | Open BSD-3-Clause 2-pass temporal compute; works on all Vulkan 1.2 GPUs |
+| NVIDIA Image Scaling v1.0.3 (NIS) | **Integrated** (`ffx-vulkan::nis`) | Open MIT single-pass spatial directional scaler + sharpener |
+| Arm Accuracy Super Resolution (ASR) | **Watchlist** (MIT mobile derivative of FSR 2.x) | Mobile-tuned temporal compute; covered for desktop/handheld Vulkan by FSR 3.1.6 & SGSR 2 |
+| Arm Neural Super Sampling (NSS) | **Watchlist** (Vulkan `VK_ARM_tensors` / ML extension) | Requires vendor `VK_ARM_tensors` / graph pipeline extension not present on desktop Vulkan |
+| Unreal TSR (Temporal Super Resolution) | **Watchlist** (Coupled to Unreal RDG/engine GBuffer) | Engine-coupled in UE5; open standalone equivalent here is FSR 3.1.6 + SGSR 2 |
+| Apple MetalFX | **Out of Scope** (Metal-only macOS/iOS API) | Not portable to cross-platform Vulkan |
+| Sony PSSR | **Out of Scope** (PlayStation 5 Pro hardware-locked) | Closed console SDK/silicon |

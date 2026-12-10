@@ -38,5 +38,22 @@ int main(void)
     assert(strstr(unified.name, "Unified") != NULL);
     assert(unified.supports_drs == true);
 
+    FfxVkMasterScalerInfo sgsr2 = ffxVkGetScalerInfo(FFX_VK_SCALER_QUALCOMM_SGSR2);
+    assert(strstr(sgsr2.name, "SGSR 2") != NULL);
+    assert(sgsr2.supports_drs == true);
+
+    FfxVkMasterScalerInfo nis = ffxVkGetScalerInfo(FFX_VK_SCALER_NVIDIA_NIS);
+    assert(strstr(nis.name, "Image Scaling") != NULL);
+    assert(nis.supports_drs == true);
+
+    FfxVkGpuCapabilities caps = {0};
+    caps.supportedUpscalersBitmask = (1u << FFX_VK_UPSCALER_FSR3) | (1u << FFX_VK_UPSCALER_SGSR2) |
+                                     (1u << FFX_VK_UPSCALER_NIS) | (1u << FFX_VK_UPSCALER_FSR4);
+    unsigned mask = ffxVkScalerAvailableMaskFromCaps(&caps);
+    assert((mask & (1u << FFX_VK_SCALER_QUALCOMM_SGSR2)) != 0u);
+    assert((mask & (1u << FFX_VK_SCALER_NVIDIA_NIS)) != 0u);
+    assert((mask & (1u << FFX_VK_SCALER_FSR4_NEURAL)) != 0u);
+    assert((mask & (1u << FFX_VK_SCALER_NVIDIA_DLSS)) == 0u);
+
     return 0;
 }

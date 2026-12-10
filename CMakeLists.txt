@@ -10,6 +10,8 @@ option(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD
     "Compile the public SDK 2.3 FSR 3.1.5 host source as a standalone port scaffold" ON)
 option(FFX_VK_PORTABLE_BUILD_FSR4_V07_VULKAN
     "Build the experimental source-v07 FSR4 INT8/DOT4 Vulkan provider" ON)
+option(FFX_VK_PORTABLE_BUILD_DLSS_NR
+    "Build the card-agnostic DLSS 5 Neural Rendering Vulkan backend" ON)
 option(FFX_VK_PORTABLE_INSTALL
     "Install portable headers, libraries, and a CMake package" ON)
 option(FFX_VK_PORTABLE_INSTALL_FSR4_V07_ASSETS
@@ -270,6 +272,56 @@ else()
     target_compile_options(ffx_vulkan_xess_recovered PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# Qualcomm Snapdragon Game Super Resolution 2 (SGSR 2) 2-pass temporal compute
+# upscaler (BSD-3-Clause, card-agnostic Vulkan 1.2).
+add_library(ffx_vulkan_sgsr2 STATIC
+    src/ffx_vk_sgsr2.c)
+add_library(ffx-vulkan::sgsr2 ALIAS
+    ffx_vulkan_sgsr2)
+set_property(TARGET ffx_vulkan_sgsr2 PROPERTY
+    EXPORT_NAME sgsr2)
+target_compile_features(ffx_vulkan_sgsr2 PUBLIC c_std_11)
+target_include_directories(ffx_vulkan_sgsr2 PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_link_libraries(ffx_vulkan_sgsr2
+    PUBLIC
+        ffx-vulkan::portable
+        Vulkan::Vulkan)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(ffx_vulkan_sgsr2 PUBLIC m)
+endif()
+if(MSVC)
+    target_compile_options(ffx_vulkan_sgsr2 PRIVATE /W4)
+else()
+    target_compile_options(ffx_vulkan_sgsr2 PRIVATE -Wall -Wextra)
+endif()
+
+# NVIDIA Image Scaling v1.0.3 (NIS) single-pass directional spatial upscaler
+# and adaptive sharpener (MIT, card-agnostic Vulkan 1.2).
+add_library(ffx_vulkan_nis STATIC
+    src/ffx_vk_nis.c)
+add_library(ffx-vulkan::nis ALIAS
+    ffx_vulkan_nis)
+set_property(TARGET ffx_vulkan_nis PROPERTY
+    EXPORT_NAME nis)
+target_compile_features(ffx_vulkan_nis PUBLIC c_std_11)
+target_include_directories(ffx_vulkan_nis PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_link_libraries(ffx_vulkan_nis
+    PUBLIC
+        ffx-vulkan::portable
+        Vulkan::Vulkan)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(ffx_vulkan_nis PUBLIC m)
+endif()
+if(MSVC)
+    target_compile_options(ffx_vulkan_nis PRIVATE /W4)
+else()
+    target_compile_options(ffx_vulkan_nis PRIVATE -Wall -Wextra)
+endif()
+
 # Unified Super Resolution umbrella API. Automatically queries GPU vendor and
 # feature tier, auto-selects optimal upscaler (DLSS/d4r, FSR4, XeSS, FSR3),
 # and provides a 1-line integration path for any Vulkan engine.
@@ -287,7 +339,9 @@ target_link_libraries(ffx_vulkan_unified_sr
     PUBLIC
         ffx-vulkan::portable
         ffx-vulkan::dlss-contract
-        ffx-vulkan::xess-contract)
+        ffx-vulkan::xess-contract
+        ffx-vulkan::sgsr2
+        ffx-vulkan::nis)
 if(UNIX AND NOT APPLE)
     target_link_libraries(ffx_vulkan_unified_sr PUBLIC m)
 endif()
@@ -668,6 +722,84 @@ if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
     endif()
 endif()
 
+if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(FFX_VK_DLSS_NR_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/dlssnr_shaders")
+    add_custom_target(ffx_vk_dlssnr_shaders
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/dlssnr/compile_dlssnr_shaders.py"
+            --shader-root "${CMAKE_CURRENT_SOURCE_DIR}/shaders/dlssnr"
+            --out-dir "${FFX_VK_DLSS_NR_SHADER_OUTPUT_DIR}"
+            --tiers auto
+            --jobs 2
+        COMMENT "Compiling card-agnostic DLSS 5 NR Vulkan SPIR-V shaders (jobs=2)"
+        VERBATIM
+    )
+
+    add_library(ffx_vulkan_dlss_nr STATIC
+        src/ffx_vk_dlss_nr.cpp
+        src/dlssnr/nr_runtime.cpp
+        src/dlssnr/nr_native_plan.cpp
+    )
+    add_library(ffx-vulkan::dlss-nr ALIAS ffx_vulkan_dlss_nr)
+    set_property(TARGET ffx_vulkan_dlss_nr PROPERTY EXPORT_NAME dlss-nr)
+    add_dependencies(ffx_vulkan_dlss_nr ffx_vk_dlssnr_shaders)
+    set_target_properties(ffx_vulkan_dlss_nr PROPERTIES
+        CXX_STANDARD 17
+        CXX_STANDARD_REQUIRED YES
+        CXX_EXTENSIONS NO
+    )
+    target_include_directories(ffx_vulkan_dlss_nr
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:include>
+        PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/dlssnr"
+    )
+    target_compile_definitions(ffx_vulkan_dlss_nr PRIVATE
+        NR_INT4=0
+        NR_GEMM_WIDE_MT=64
+        NR_GEMM_WIDE_NT=256
+        NR_GEMM_PROJ_MT=32
+        NR_GEMM_PROJ_NT=128
+        NR_PROJW_MIN_TOKENS=768
+        NR_GEMM_REMAP_HOST=1
+        NR_FFWD_WGW=4
+        NR_FFWD_GMAJOR=1
+        NR_UPSVIEW_VEC=1
+        NR_REPACK_VEC=1
+        NR_WIDE_UPS_MASK=7
+        NR_PERSIST_DF=1
+        NR_DS_FUSE=15
+        NR_DECUPS_VEC=16
+        NR_DECQ_SMALL=1
+        NR_PERSIST_DS_MASK=7
+        NR_PERSIST_UPS_MASK=7
+        NR_REPACK_FOLD=1
+        NR_STRAG_PCT=25
+        NR_PERSIST_ONE_MASK=6
+        NR_NOISE_FIELD=1
+        NR_FFWD_FM2_MIN_TOKENS=2560
+        NR_POST_ALPHA=1
+        NR_TCHAIN_TILES=1
+        FFX_VK_DLSS_NR_DEFAULT_SHADER_DIR="${FFX_VK_DLSS_NR_SHADER_OUTPUT_DIR}"
+    )
+    target_link_libraries(ffx_vulkan_dlss_nr
+        PUBLIC ffx-vulkan::portable Vulkan::Vulkan
+        PRIVATE $<$<PLATFORM_ID:Linux>:pthread>
+    )
+    if(NOT MSVC)
+        target_compile_options(ffx_vulkan_dlss_nr PRIVATE -Wall -Wextra)
+        set_source_files_properties(
+            src/dlssnr/nr_runtime.cpp
+            src/dlssnr/nr_native_plan.cpp
+            PROPERTIES COMPILE_FLAGS
+            "-Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-function"
+        )
+    endif()
+endif()
+
 # Convenience integration surface for a Vulkan application that vendors this
 # project.  It deliberately expresses availability through its transitive
 # targets instead of hiding version selection behind a global runtime switch:
@@ -683,6 +815,8 @@ target_link_libraries(ffx_vulkan_effects INTERFACE
     ffx-vulkan::dlss-contract
     ffx-vulkan::xess-contract
     ffx-vulkan::xess-recovered
+    ffx-vulkan::sgsr2
+    ffx-vulkan::nis
     ffx-vulkan::mlframegen-contract
     ffx-vulkan::unified-sr
     ffx-vulkan::fsr4-v07-assets
@@ -700,6 +834,10 @@ if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
     target_link_libraries(ffx_vulkan_effects INTERFACE
         ffx-vulkan::fsr3-vk-backend-3.1.5
         ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
+endif()
+if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
+    target_link_libraries(ffx_vulkan_effects INTERFACE
+        ffx-vulkan::dlss-nr)
 endif()
 
 if(FFX_VK_PORTABLE_INSTALL)
@@ -777,6 +915,8 @@ if(FFX_VK_PORTABLE_INSTALL)
         ffx_vulkan_dlss_contract
         ffx_vulkan_xess_contract
         ffx_vulkan_xess_recovered
+        ffx_vulkan_sgsr2
+        ffx_vulkan_nis
         ffx_vulkan_mlframegen_contract
         ffx_vulkan_unified_sr
         ffx_vulkan_fsr4_v07_assets
@@ -799,6 +939,14 @@ if(FFX_VK_PORTABLE_INSTALL)
         list(APPEND FFX_VK_PORTABLE_INSTALL_TARGETS
             ffx_vulkan_fsr3_vk_backend_3_1_5
             ffx_vulkan_fsr3_vk_framegeneration_3_1_6)
+    endif()
+    if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
+        list(APPEND FFX_VK_PORTABLE_INSTALL_TARGETS
+            ffx_vulkan_dlss_nr)
+        install(DIRECTORY "${FFX_VK_DLSS_NR_SHADER_OUTPUT_DIR}/"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/ffx-vulkan/dlssnr_shaders")
+        install(DIRECTORY tools/dlssnr/
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/ffx-vulkan/tools/dlssnr")
     endif()
 
     install(TARGETS ${FFX_VK_PORTABLE_INSTALL_TARGETS}
@@ -968,6 +1116,68 @@ if(FFX_VK_PORTABLE_BUILD_TESTS)
         ffx-vulkan::temporal-lifecycle)
     add_test(NAME ffx_vk_temporal_lifecycle
         COMMAND ffx_vk_temporal_lifecycle_test)
+
+    add_executable(ffx_vk_memory_type_selection_test
+        tests/memory_type_selection_test.c)
+    target_include_directories(ffx_vk_memory_type_selection_test PRIVATE include)
+    target_compile_features(ffx_vk_memory_type_selection_test PRIVATE c_std_11)
+    target_link_libraries(ffx_vk_memory_type_selection_test PRIVATE Vulkan::Vulkan)
+    add_test(NAME ffx_vk_memory_type_selection
+        COMMAND ffx_vk_memory_type_selection_test)
+
+    add_executable(ffx_vk_sgsr2_test
+        tests/sgsr2_test.c)
+    target_compile_features(ffx_vk_sgsr2_test PRIVATE c_std_11)
+    target_link_libraries(ffx_vk_sgsr2_test PRIVATE
+        ffx-vulkan::sgsr2
+        Vulkan::Vulkan)
+    add_test(NAME ffx_vk_sgsr2_test
+        COMMAND ffx_vk_sgsr2_test)
+    set_tests_properties(ffx_vk_sgsr2_test PROPERTIES SKIP_RETURN_CODE 77)
+
+    add_executable(ffx_vk_nis_test
+        tests/nis_test.c)
+    target_compile_features(ffx_vk_nis_test PRIVATE c_std_11)
+    target_link_libraries(ffx_vk_nis_test PRIVATE
+        ffx-vulkan::nis
+        Vulkan::Vulkan)
+    add_test(NAME ffx_vk_nis_test
+        COMMAND ffx_vk_nis_test)
+    set_tests_properties(ffx_vk_nis_test PROPERTIES SKIP_RETURN_CODE 77)
+
+    if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
+        add_executable(ffx_vk_dlss_nr_test tests/dlss_nr_test.cpp)
+        set_target_properties(ffx_vk_dlss_nr_test PROPERTIES
+            CXX_STANDARD 17
+            CXX_STANDARD_REQUIRED YES
+            CXX_EXTENSIONS NO
+        )
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../baseq2/dlss_models")
+            target_compile_definitions(ffx_vk_dlss_nr_test PRIVATE
+                FFX_VK_DLSS_NR_TEST_MODEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../baseq2/dlss_models")
+        endif()
+        target_link_libraries(ffx_vk_dlss_nr_test PRIVATE
+            ffx-vulkan::dlss-nr
+            Vulkan::Vulkan)
+        add_test(NAME ffx_vk_dlss_nr_test
+            COMMAND ffx_vk_dlss_nr_test)
+        set_tests_properties(ffx_vk_dlss_nr_test PROPERTIES
+            RUN_SERIAL TRUE
+            SKIP_RETURN_CODE 77)
+    endif()
+
+    add_test(NAME ffx_vk_public_headers_self_contained
+        COMMAND "${CMAKE_COMMAND}"
+            "-DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "-DVULKAN_INCLUDE_DIR=${Vulkan_INCLUDE_DIRS}"
+            "-DC_COMPILER=${CMAKE_C_COMPILER}"
+            "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_public_headers.cmake")
+
+    add_test(NAME ffx_vk_docs_and_tools
+        COMMAND "${CMAKE_COMMAND}"
+            "-DMODULE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs_and_tools.cmake")
 
     add_test(NAME ffx_vk_fsr3_vendored_hashes
         COMMAND "${CMAKE_COMMAND}"

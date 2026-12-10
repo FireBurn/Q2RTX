@@ -12,6 +12,8 @@
 #include "ffx_vk_dlss_contract.h"
 #include "ffx_vk_xess_contract.h"
 #include "ffx_vk_fsr4_v07.h"
+#include "ffx_vk_sgsr2.h"
+#include "ffx_vk_nis.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -26,11 +28,13 @@ extern "C" {
 /* Upscaler offerings */
 typedef enum FfxVkUpscalerType {
     FFX_VK_UPSCALER_AUTO = 0,               /* Auto-detect based on GPU vendor and feature tier */
-    FFX_VK_UPSCALER_FSR3 = 1,               /* AMD FidelityFX Super Resolution 3.1.4 / 3.1.5 (generic compute) */
-    FFX_VK_UPSCALER_FSR4 = 2,               /* AMD FSR 4 v07 neural upscaler (INT8/DOT4) */
-    FFX_VK_UPSCALER_DLSS = 3,               /* NVIDIA DLSS (Tensor Cores) or d4r (AMD RDNA3/4 WMMA) */
-    FFX_VK_UPSCALER_XESS = 4,               /* Intel XeSS (DP4a cross-vendor or XMX on Arc) */
-    FFX_VK_UPSCALER_COUNT = 5
+    FFX_VK_UPSCALER_FSR3 = 1,               /* AMD FidelityFX Super Resolution 3.1.6 (generic compute) */
+    FFX_VK_UPSCALER_FSR4 = 2,               /* AMD FSR 4.1.2 neural upscaler (INT8/DOT4) */
+    FFX_VK_UPSCALER_DLSS = 3,               /* NVIDIA DLSS 4.5 (Tensor Cores) or d4r (AMD RDNA3/4 WMMA) */
+    FFX_VK_UPSCALER_XESS = 4,               /* Intel XeSS 2.0.2 / 3.0.2 (DP4a cross-vendor or XMX on Arc) */
+    FFX_VK_UPSCALER_SGSR2 = 5,              /* Qualcomm SGSR 2 (2-pass temporal compute, card-agnostic) */
+    FFX_VK_UPSCALER_NIS = 6,                /* NVIDIA Image Scaling v1.0.3 (single-pass directional spatial) */
+    FFX_VK_UPSCALER_COUNT = 7
 } FfxVkUpscalerType;
 
 /* Standard quality scaling presets */
@@ -118,6 +122,8 @@ typedef struct FfxVkUnifiedSrContext {
     void *backendContext;
     FfxVkXessPipeline xessPipeline;
     FfxVkDlssPipeline dlssPipeline;
+    FfxVkSgsr2Context *sgsr2Context;
+    FfxVkNisContext *nisContext;
 } FfxVkUnifiedSrContext;
 
 /* Query GPU vendor, architecture tier, and recommend optimal upscaler */

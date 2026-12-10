@@ -14,10 +14,11 @@
 extern "C" {
 #endif
 
-/* Provider-neutral Vulkan contract for AMD ML Frame Generation 4.0.1 (FSR 4 MLFG).
- * It models the neural bidirectional motion estimation, multi-frame interpolation
- * ratios (2x, 3x, 4x), hardware execution tiers (INT8, FP8/WMMA), and WSI
- * presentation synchronization before dispatch.
+/* Provider-neutral Vulkan contract for AMD ML Frame Generation 4.0.2 / Swapchain 4.0.0
+ * (FSR 4 MLFG) and NVIDIA DLSS 4.5 Multi-Frame Generation (up to 6x).
+ * It models neural bidirectional motion estimation, multi-frame interpolation ratios
+ * (2x, 3x, 4x, 5x, 6x), hardware execution tiers (INT8, FP8/WMMA), driver-assisted
+ * pacing, UI recomposition (Preset B), and WSI presentation synchronization.
  * It is easily usable by any Vulkan application without requiring Windows 11 or DX12. */
 #define FFX_VK_MLFRAMEGEN_CONTRACT_VERSION 1u
 
@@ -25,7 +26,9 @@ extern "C" {
 typedef enum FfxVkMlFrameGenMode {
     FFX_VK_MLFRAMEGEN_MODE_2X = 0,               /* 1 generated frame per real frame (t = 0.5) */
     FFX_VK_MLFRAMEGEN_MODE_3X = 1,               /* 2 generated frames per real frame (t = 0.333, 0.667) */
-    FFX_VK_MLFRAMEGEN_MODE_4X = 2                /* 3 generated frames per real frame (t = 0.25, 0.5, 0.75) */
+    FFX_VK_MLFRAMEGEN_MODE_4X = 2,               /* 3 generated frames per real frame (t = 0.25, 0.5, 0.75) */
+    FFX_VK_MLFRAMEGEN_MODE_5X = 3,               /* 4 generated frames per real frame (t = 0.2, 0.4, 0.6, 0.8) */
+    FFX_VK_MLFRAMEGEN_MODE_6X = 4                /* 5 generated frames per real frame (t = 1/6 .. 5/6) */
 } FfxVkMlFrameGenMode;
 
 /* ML Frame Generation Hardware Tiers */
@@ -41,7 +44,9 @@ typedef enum FfxVkMlFrameGenFlags {
     FFX_VK_MLFRAMEGEN_FLAG_HDR_COLOR = 1u << 0,
     FFX_VK_MLFRAMEGEN_FLAG_DEPTH_INVERTED = 1u << 1,
     FFX_VK_MLFRAMEGEN_FLAG_ALLOW_ASYNC_COMPUTE = 1u << 2,
-    FFX_VK_MLFRAMEGEN_FLAG_LOW_LATENCY = 1u << 3
+    FFX_VK_MLFRAMEGEN_FLAG_LOW_LATENCY = 1u << 3,
+    FFX_VK_MLFRAMEGEN_FLAG_DRIVER_ASSISTED_PACING = 1u << 4, /* FSR FG Swapchain 4.0.0 */
+    FFX_VK_MLFRAMEGEN_FLAG_UI_RECOMPOSITION_B = 1u << 5      /* DLSS 310.6.0+ Preset B */
 } FfxVkMlFrameGenFlags;
 
 /* Validation issue bitmask */

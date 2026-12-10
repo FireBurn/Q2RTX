@@ -21,6 +21,14 @@ float ffxVkMlFrameGenGetInterpolationFactor(FfxVkMlFrameGenMode mode, uint32_t s
         if (slotIndex == 1) return 0.50f;
         if (slotIndex == 2) return 0.75f;
         return 0.5f;
+    case FFX_VK_MLFRAMEGEN_MODE_5X:
+        if (slotIndex < 4u)
+            return (float)(slotIndex + 1u) / 5.0f;
+        return 0.5f;
+    case FFX_VK_MLFRAMEGEN_MODE_6X:
+        if (slotIndex < 5u)
+            return (float)(slotIndex + 1u) / 6.0f;
+        return 0.5f;
     default:
         return 0.5f;
     }

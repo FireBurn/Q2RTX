@@ -5,14 +5,18 @@
  */
 #include <cstdint>
 
+#include <ffx_vk_dlss_contract.h>
 #include <ffx_vk_fsr3_3_1_5_bridge.h>
 #include <ffx_vk_fsr4_v07.h>
 #include <ffx_vk_fsr4_v07_assets.h>
 #include <ffx_vk_framegeneration_presenter.h>
+#include <ffx_vk_nis.h>
 #include <ffx_vk_portable.h>
 #include <ffx_vk_radiancecache_contract.h>
 #include <ffx_vk_rayregeneration_contract.h>
+#include <ffx_vk_sgsr2.h>
 #include <ffx_vk_temporal_lifecycle.h>
+#include <ffx_vk_unified_sr.h>
 
 extern "C" int xess_recovered_c_contract(void);
 
@@ -64,10 +68,15 @@ int main()
     auto presentation_changed = &ffxVkTemporalPresentationAvailabilityChanged;
     auto acquire_pair = &ffxVkFrameGenerationAcquirePair;
     auto build_present_plan = &ffxVkFrameGenerationBuildPresentPlan;
+    auto sgsr2_create = &ffxVkSgsr2Create;
+    auto nis_create = &ffxVkNisCreate;
+    auto unified_create = &ffxVkUnifiedSrCreate;
     return fsr3_portable_memory != nullptr && fsr3_create != nullptr &&
            fsr3_memory != nullptr && fi_create != nullptr && fi_memory != nullptr &&
            rr_validate != nullptr && radiance_cache_validate != nullptr &&
            camera_cut != nullptr &&
            presentation_changed != nullptr &&
-           acquire_pair != nullptr && build_present_plan != nullptr ? 0 : 3;
+           acquire_pair != nullptr && build_present_plan != nullptr &&
+           sgsr2_create != nullptr && nis_create != nullptr &&
+           unified_create != nullptr ? 0 : 3;
 }

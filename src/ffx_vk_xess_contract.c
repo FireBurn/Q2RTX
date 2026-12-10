@@ -71,6 +71,9 @@ bool ffxVkXessGetInputResolution(
     case FFX_VK_XESS_QUALITY_ULTRA_PERFORMANCE:
         scale = 3.0f;
         break;
+    case FFX_VK_XESS_QUALITY_NATIVE_AA:
+        scale = 1.0f;
+        break;
     default:
         return false;
     }
