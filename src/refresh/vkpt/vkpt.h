@@ -889,8 +889,11 @@ VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp);
 /* Called after Q2RTX's per-slot submission fence signals.  It releases FSR4
  * provider storage and, when built, FSR3 frame-generation imports. */
 void vkpt_upscaler_retire(uint32_t frame_slot);
-/* Analytical FSR3 Frame Generation is recorded after tone mapping.  The
- * presenter owns acquire/submit/present; this function only records OF/FI. */
+/* Analytical FSR3 / neural FSR4 Frame Generation is recorded after tone mapping.
+ * The presenter owns acquire/submit/present; this function only records FI/OF or MLFG. */
+uint32_t vkpt_upscaler_frame_generation_multiplier(void);
+const char *vkpt_upscaler_frame_generation_active_label(void);
+void vkpt_upscaler_frame_generation_publish_idle_status(void);
 bool vkpt_upscaler_frame_generation_is_requested(void);
 bool vkpt_upscaler_frame_generation_is_ready(void);
 bool vkpt_upscaler_frame_generation_prepare_present(void);

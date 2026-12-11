@@ -23,6 +23,7 @@ music/
 
 *.bin
 baseq2/fsr4_shaders/
+baseq2/fsr4_mlfg_shaders/
 *.xessvk
 baseq2/xess/
 *.bsp
