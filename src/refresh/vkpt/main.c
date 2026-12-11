@@ -765,9 +765,7 @@ create_swapchain(void)
 	/* Two or more images may be acquired by an FG render while the presentation engine
 	 * retains its minimum set. Scale swapchain requirements with multiplier (min + multiplier). */
 #ifdef VKPT_UNIVERSAL_SCALERS
-	uint32_t fg_multiplier = (cvar_flt_frame_generation_multiplier && cvar_flt_frame_generation_multiplier->integer >= 2)
-		? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, USVK_FRAMEGEN_MAX_SLOTS)
-		: 2u;
+	uint32_t fg_multiplier = vkpt_upscaler_frame_generation_multiplier();
 	qvk.framegen_required_swap_chain_images =
 		usvkFrameGenRequiredImageCountMulti(surf_capabilities.minImageCount, fg_multiplier, true);
 	uint32_t num_images = usvkFrameGenRequestedImageCountMulti(
@@ -1837,6 +1835,12 @@ init_vulkan(void)
 #endif
 
 #ifdef VKPT_UNIVERSAL_SCALERS
+	if (usvk_req.core10.shaderInt64)
+		device_features.features.shaderInt64 = VK_TRUE;
+	if (usvk_req.hasShaderImageAtomicInt64) {
+		usvk_req.shaderImageAtomicInt64.pNext = device_features.pNext;
+		device_features.pNext = &usvk_req.shaderImageAtomicInt64;
+	}
 	usvkIntersectEnabledCapabilities(&usvk_hw_caps, &dev_create_info, &qvk.usvk_caps);
 	Com_Printf("UniversalScalers GPU tier: %s\n", usvkGetGpuSummary(&qvk.usvk_caps));
 #endif
@@ -4166,13 +4170,13 @@ R_BeginFrame_RTX(void)
 	}
 #endif
 	if (!framegen_present_requested && !temporal_debug_requested)
-		vkpt_upscaler_frame_generation_publish_status(false, "off");
+		vkpt_upscaler_frame_generation_publish_idle_status();
 	else if (temporal_debug_requested)
 		vkpt_upscaler_frame_generation_publish_status(false,
 			"suspended: temporal input debug view active");
 	else if (qvk.frame_menu_mode)
 		vkpt_upscaler_frame_generation_publish_status(false,
-			"paused/menu frame: analytical frame generation suspended");
+			"paused/menu frame: frame generation suspended");
 	else if (!framegen_window_active)
 		vkpt_upscaler_frame_generation_publish_status(false,
 			"suspended: window inactive");
@@ -4394,9 +4398,7 @@ R_EndFrame_RTX(void)
 
 #ifdef VKPT_UNIVERSAL_SCALERS
 	if (qvk.framegen_present_active) {
-		uint32_t fg_multiplier = (cvar_flt_frame_generation_multiplier && cvar_flt_frame_generation_multiplier->integer >= 2)
-			? (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, USVK_FRAMEGEN_MAX_SLOTS)
-			: 2u;
+		uint32_t fg_multiplier = vkpt_upscaler_frame_generation_multiplier();
 		/* The portable plan deliberately retains the acquired WSI semaphore with
 		 * each slot. It also substitutes the real scene on an FI reset/rejection
 		 * without ever abandoning the acquired generated image. */
@@ -4613,7 +4615,7 @@ R_EndFrame_RTX(void)
 		/* This is the first point at which "active" means that an actual
 		 * interpolated frame and its following real frame both reached WSI. */
 		vkpt_upscaler_frame_generation_publish_status(true,
-			"FSR3 3.1.6 FI/OF frame generation active (FIFO pacing)");
+			vkpt_upscaler_frame_generation_active_label());
 	} else if (qvk.framegen_present_active && qvk.framegen_generated_frame_ready) {
 		vkpt_upscaler_frame_generation_publish_status(false,
 			"fallback: generated or real present was rejected");

@@ -99,7 +99,16 @@ static void sync_scaler_capability_ui(menuFrameWork_t *menu)
         menuCommon_t *item = menu->items[i];
         if (!item || item->visible != option_visible || item->id < 0)
             continue;
+        int model = item->id / USVK_OPTION_COUNT;
         int opt = item->id % USVK_OPTION_COUNT;
+        if (model == USVK_SCALER_FSR4 && opt == USVK_OPTION_FRAME_GEN) {
+            cvar_t *fg_avail = Cvar_FindVar("flt_scaler_fsr4_fg_available");
+            if (fg_avail && fg_avail->integer == 0)
+                item->flags |= QMF_GRAYED;
+            else
+                item->flags &= ~QMF_GRAYED;
+            continue;
+        }
         const char *cvar_name = NULL;
         if (opt == USVK_OPTION_FSR4_VARIANT)
             cvar_name = "flt_scaler_fsr4_variants_available";
@@ -120,9 +129,21 @@ static void sync_scaler_capability_ui(menuFrameWork_t *menu)
         const UsVkScalerId model = usvkScalerGetIdByKey(model_cvar ? model_cvar->string : "");
         const char *text = "";
         if (model == USVK_SCALER_FSR4) {
+            static char fsr4_combined[512];
+            fsr4_combined[0] = '\0';
             cvar_t *v = Cvar_FindVar("flt_scaler_fsr4_variants_missing");
+            cvar_t *fg_avail = Cvar_FindVar("flt_scaler_fsr4_fg_available");
+            cvar_t *fg_why = Cvar_FindVar("flt_scaler_fsr4_fg_reason");
             if (v && v->string[0])
-                text = v->string;
+                Q_strlcpy(fsr4_combined, v->string, sizeof(fsr4_combined));
+            if (fg_avail && fg_avail->integer == 0 && fg_why && fg_why->string[0]) {
+                if (fsr4_combined[0])
+                    Q_strlcat(fsr4_combined, "; ", sizeof(fsr4_combined));
+                Q_strlcat(fsr4_combined, va("Frame Gen: %s", fg_why->string),
+                          sizeof(fsr4_combined));
+            }
+            if (fsr4_combined[0])
+                text = fsr4_combined;
         } else if (model == USVK_SCALER_XESS) {
             cvar_t *v = Cvar_FindVar("flt_scaler_xess_variants_missing");
             if (v && v->string[0])
@@ -265,6 +286,14 @@ static bool option_visible(menuCommon_t *item)
         (option == USVK_OPTION_FRAME_GEN_MULTIPLIER ||
          option == USVK_OPTION_FRAME_GEN_MIN_FPS)) {
         cvar_t *fg = settings[USVK_SCALER_FSR3][USVK_OPTION_FRAME_GEN];
+        if (!fg || usvkScalerOptionKeyToValue(USVK_OPTION_FRAME_GEN, fg->string) == 0)
+            return false;
+    }
+    if (model == USVK_SCALER_FSR4 && option == USVK_OPTION_FRAME_GEN_MIN_FPS) {
+        cvar_t *fg_avail = Cvar_FindVar("flt_scaler_fsr4_fg_available");
+        if (fg_avail && fg_avail->integer == 0)
+            return false;
+        cvar_t *fg = settings[USVK_SCALER_FSR4][USVK_OPTION_FRAME_GEN];
         if (!fg || usvkScalerOptionKeyToValue(USVK_OPTION_FRAME_GEN, fg->string) == 0)
             return false;
     }
