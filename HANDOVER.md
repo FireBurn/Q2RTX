@@ -3,6 +3,18 @@
 Last updated: 2026-12-26, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
 
+## GitHub builds (2026-12-26)
+
+CI had failed on both platforms since at least October. Fixed, not yet confirmed on GitHub:
+
+- `usvk_types.h` now supplies `VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT` for older Vulkan headers.
+- Windows uses the bundled Vulkan headers, `vulkan-1.lib` and glslang. That import library
+  predates Vulkan 1.3, so newer entry points must be looked up at run time.
+- The installed CMake package had a file name `find_package` never looks for. Library CI
+  now installs it and builds `examples/minimal_upscaler` against it.
+
+Checked with 1.3.275 and 1.4.304 headers, and with MinGW for Windows. MSVC is untested.
+
 ## DLSS 5 rendering fixed for HDR and dynamic resolution (2026-12-26)
 
 DLSS 5 rendered correctly only with SDR and DRS off. Reproduced and fixed on
