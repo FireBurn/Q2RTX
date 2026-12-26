@@ -360,11 +360,16 @@ VkResult vkpt_dlss_nr_destroy(void)
     return VK_SUCCESS;
 }
 
-void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
+bool vkpt_dlss_nr_is_requested(void)
 {
     cvar_t *upscaler_cvar = Cvar_FindVar("flt_upscaler");
-    const bool dlss5_selected = upscaler_cvar &&
+    return upscaler_cvar &&
         usvkScalerGetIdByKey(upscaler_cvar->string) == USVK_SCALER_DLSS5;
+}
+
+void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
+{
+    const bool dlss5_selected = vkpt_dlss_nr_is_requested();
     if (cvar_flt_dlss_nr) {
         const char *want_str = dlss5_selected ? "auto" : "off";
         if (Q_stricmp(cvar_flt_dlss_nr->string, want_str) != 0)
@@ -552,6 +557,9 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
     desc.inputLayout = VK_IMAGE_LAYOUT_GENERAL;
     desc.outputLayout = VK_IMAGE_LAYOUT_GENERAL;
     desc.inputIsLinear = true;
+    /* The HDR tone mapper outputs scRGB with EV 0 at tm_hdr_peak_nits. */
+    if (qvk.surf_is_hdr)
+        desc.whiteLevel = vkpt_refdef.uniform_buffer.tm_hdr_peak_nits / 80.0f;
 
     if (want_temporal) {
         desc.motionImage = qvk.images[VKPT_IMG_FLAT_MOTION];
@@ -559,6 +567,8 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
         desc.motionLayout = VK_IMAGE_LAYOUT_GENERAL;
         desc.motionWidth = qvk.extent_render.width;
         desc.motionHeight = qvk.extent_render.height;
+        desc.motionTextureWidth = qvk.extent_screen_images.width;
+        desc.motionTextureHeight = qvk.extent_screen_images.height;
         desc.motionScaleX = 1.0f;
         desc.motionScaleY = 1.0f;
         desc.useTemporal = true;
@@ -596,6 +606,11 @@ VkResult vkpt_dlss_nr_initialize(void)
 VkResult vkpt_dlss_nr_destroy(void)
 {
     return VK_SUCCESS;
+}
+
+bool vkpt_dlss_nr_is_requested(void)
+{
+    return false;
 }
 
 void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)

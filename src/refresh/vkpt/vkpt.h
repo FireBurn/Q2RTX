@@ -926,6 +926,7 @@ void vkpt_tone_mapping_draw_debug(void);
 
 VkResult vkpt_dlss_nr_initialize(void);
 VkResult vkpt_dlss_nr_destroy(void);
+bool vkpt_dlss_nr_is_requested(void);
 void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf);
 
 VkResult vkpt_shadow_map_initialize(void);

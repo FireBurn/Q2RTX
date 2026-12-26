@@ -1,7 +1,36 @@
 # FidelityFX Vulkan handover
 
-Last updated: 2026-12-10, Europe/London.  Update this file at every meaningful
+Last updated: 2026-12-26, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
+
+## DLSS 5 rendering fixed for HDR and dynamic resolution (2026-12-26)
+
+DLSS 5 rendered correctly only with SDR and DRS off. Reproduced and fixed on
+the R9700 (quark):
+
+- DRS: the bridge sampled the whole `TAA_OUTPUT` allocation, not its valid
+  part, so the frame shrank into a corner, and the context was rebuilt on every
+  DRS step (43 instead of 129 fps at 720p). The bridge now samples only the
+  valid part. While DLSS 5 is selected, DRS is capped at native and TAAU always
+  outputs display size, so the context is built once.
+- HDR: scRGB input was clamped at 1.0 (80 nits). `UsVkNrDispatchDesc` has a new
+  `whiteLevel`, and the network's change is added to the original frame, so
+  highlights survive.
+- Motion: `motionTextureWidth/Height` give the allocation size when the motion
+  vectors cover only part of it.
+- The FP16 tier produced garbage on RDNA4 because its shaders use RDNA3's matrix
+  lane layout. It is no longer offered there; RDNA3 still uses it.
+
+Checked live with validation: HDR and DRS on, camera turning, half scale, and
+switching between FSR3, DLSS 5, off and FSR4. DLSS 5 logs only the known FP8
+accumulator message at pipeline creation. FSR4's shaders log SPIR-V validation
+errors on the R9700, as they did before this change. `usvk_dlss_nr_test` now covers a partly
+filled image and HDR, and passes on the R9700 (FP8, Wave32), 780M (FP16) and
+RX 6800M (Wave32). In-game runs were on the R9700 only.
+
+Open: Wave32 is very slow (about 10 fps at 1080p on the R9700) and its first
+start compiles for minutes. `usvk_fsr3_bridge_test` fails on quark with and
+without these changes: it does not enable compute shader derivatives.
 
 ## 2026-12-10 Milestone — FSR 3.1.6, DLSS 4.5, XeSS 3.0.2, SGSR 2, NIS & Regression Hardening
 

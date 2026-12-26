@@ -5,6 +5,12 @@ Last updated: 2026-12-10 (Europe/London)
 Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 `[ ]` not started, `[R]` research/unknown viability.
 
+## DLSS 5 (2026-12-26)
+
+- [x] Render correctly with HDR and with dynamic resolution (R9700, live, validated).
+- [x] Do not offer the FP16 tier on RDNA4.
+- [ ] Check DLSS 5 in-game on the RX 6800M; only the library test has run there.
+
 ## Current priority — 2026 Upscaler Releases, SGSR 2, NIS & Regression Hardening (2026-12-10)
 
 - [x] Bug-prevention hardening (`ffx_vk_memory_utils.h`, C11 headers, tools):

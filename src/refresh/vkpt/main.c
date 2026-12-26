@@ -251,7 +251,10 @@ static VkExtent2D get_render_extent(void)
 	}
 
 	int scale = vkpt_upscaler_requested_render_scale();
-	const bool fsr_dynamic_resolution = vkpt_upscaler_is_requested() && scale == 0;
+	/* DLSS 5 runs at a fixed display-sized extent after TAAU, so DRS may only
+	 * vary the traced resolution below it. */
+	const bool fsr_dynamic_resolution =
+		(vkpt_upscaler_is_requested() || vkpt_dlss_nr_is_requested()) && scale == 0;
 	/* Fixed-ratio FSR models own their exact scale. The explicit FSR4 DRS model
 	 * returns zero here, deliberately restoring the existing bounded profiler
 	 * controller instead of using a static graph at an arbitrary ratio. */
@@ -286,7 +289,7 @@ static VkExtent2D get_render_extent(void)
 static VkExtent2D get_screen_image_extent(void)
 {
 	VkExtent2D result;
-	if (vkpt_upscaler_is_requested())
+	if (vkpt_upscaler_is_requested() || vkpt_dlss_nr_is_requested())
 	{
 		/* Fixed-model providers always reconstruct to the display extent.  Ignore
 		 * legacy DRS allocation ranges while one is requested. */
@@ -3035,7 +3038,7 @@ evaluate_taa_settings(const reference_mode_t* ref_mode)
 	int flt_taa = cvar_flt_taa->integer;
 	// FSR RCAS needs upscaled input; if EASU was disabled, force to TAAU
 	bool force_upscaling = vkpt_upscaler_is_enabled() && vkpt_upscaler_needs_upscale();
-	if(force_upscaling)
+	if(force_upscaling || vkpt_dlss_nr_is_requested())
 	{
 		flt_taa = AA_MODE_UPSCALE;
 	}
@@ -4096,7 +4099,10 @@ R_BeginFrame_RTX(void)
 	}
 
 	drs_process();
-	if (vkpt_upscaler_is_requested() && vkpt_upscaler_requested_render_scale() == 0) {
+	const bool drs_capped_at_native =
+		(vkpt_upscaler_is_requested() || vkpt_dlss_nr_is_requested()) &&
+		vkpt_upscaler_requested_render_scale() == 0;
+	if (drs_capped_at_native) {
 		/* Keep the profiler/controller state and feedback scale consistent with
 		 * the FSR4 DRS input extent clamp in get_render_extent(). */
 		drs_current_scale = min(drs_current_scale, 100);
@@ -4108,7 +4114,7 @@ R_BeginFrame_RTX(void)
 		int provider_scale = vkpt_upscaler_requested_render_scale();
 		int effective_scale = (drs_effective_scale != 0)
 			? drs_effective_scale : scr_viewsize->integer;
-		if (vkpt_upscaler_is_requested() && provider_scale == 0)
+		if (drs_capped_at_native)
 			effective_scale = min(effective_scale, 100);
 		vkpt_refdef.fd->feedback.resolution_scale = provider_scale > 0
 			? provider_scale : effective_scale;
