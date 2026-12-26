@@ -5,7 +5,7 @@ milestone and immediately before ending or transferring the session.
 
 ## GitHub builds (2026-12-26)
 
-CI had failed on both platforms since at least October. Fixed, not yet confirmed on GitHub:
+CI had failed on both platforms since at least October. Both pass as of 86f6108c:
 
 - `usvk_types.h` now supplies `VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT` for older Vulkan headers.
 - Windows uses the bundled Vulkan headers, `vulkan-1.lib` and glslang. That import library
@@ -13,7 +13,11 @@ CI had failed on both platforms since at least October. Fixed, not yet confirmed
 - The installed CMake package had a file name `find_package` never looks for. Library CI
   now installs it and builds `examples/minimal_upscaler` against it.
 
-Checked with 1.3.275 and 1.4.304 headers, and with MinGW for Windows. MSVC is untested.
+- SDL2 is now 2.32.10, which fixes its PipeWire code for current headers.
+- MSVC rejects `const` variables in static initialisers, C compound literals in C++ and
+  `dirent.h`. MinGW accepts all three, so a MinGW build does not prove the Windows job.
+
+The Windows build has only been compiled, not run.
 
 ## DLSS 5 rendering fixed for HDR and dynamic resolution (2026-12-26)
 
