@@ -221,6 +221,10 @@ static bool cached_assets_valid = false;
 
 static UsVkFrameGenContext *framegen_ctx = NULL;
 static bool framegen_ctx_ok = false;
+/* Why the last attempt failed, and for what; the same attempt is not repeated. */
+static char framegen_failure[128];
+static VkExtent2D framegen_failure_size;
+static UsVkFrameGenBackend framegen_failure_backend;
 static bool framegen_reset_next = true;
 static uint32_t framegen_ctx_dw = 0;
 static uint32_t framegen_ctx_dh = 0;
@@ -873,6 +877,11 @@ static VkResult create_frame_generation_context(void)
                     framegen_backend_name(backend), fg_why ? fg_why : "unsupported");
         return VK_NOT_READY;
     }
+    if (framegen_failure[0] && framegen_failure_backend == backend &&
+        framegen_failure_size.width == qvk.extent_unscaled.width &&
+        framegen_failure_size.height == qvk.extent_unscaled.height)
+        return VK_NOT_READY;
+    framegen_failure[0] = 0;
 
     UsVkFrameGenCreateInfo ci;
     memset(&ci, 0, sizeof(ci));
@@ -892,9 +901,11 @@ static VkResult create_frame_generation_context(void)
     if (res != USVK_OK || !framegen_ctx) {
         framegen_ctx = NULL;
         framegen_ctx_ok = false;
-        Com_WPrintf("Frame generation (%s): context unavailable (%s)\n",
-                    framegen_backend_name(backend),
-                    usvkResultToString(res));
+        Q_snprintf(framegen_failure, sizeof(framegen_failure), "unavailable: %s at %ux%u: %s",
+                   framegen_backend_name(backend), qvk.extent_unscaled.width, qvk.extent_unscaled.height,
+                   res == USVK_ERROR_UNSUPPORTED ? "output size not supported" : usvkResultToString(res));
+        framegen_failure_size = qvk.extent_unscaled;
+        framegen_failure_backend = backend;
         return VK_NOT_READY;
     }
 
@@ -1150,6 +1161,7 @@ VkResult vkpt_upscaler_create_pipelines(void)
 #ifdef VKPT_UNIVERSAL_SCALERS
     refresh_asset_probe();
     (void)upscaler_ensure_context();
+    framegen_failure[0] = 0;
     if (vkpt_upscaler_frame_generation_is_requested() &&
         (!framegen_ctx_ok ||
          framegen_ctx_backend != requested_framegen_backend() ||
@@ -1487,6 +1499,15 @@ const char *vkpt_upscaler_frame_generation_active_label(void)
 #else
     return "off";
 #endif
+}
+
+const char *vkpt_upscaler_frame_generation_failure(void)
+{
+#ifdef VKPT_UNIVERSAL_SCALERS
+    if (framegen_failure[0])
+        return framegen_failure;
+#endif
+    return "fallback: upscaler/frame-generation temporal contract unavailable";
 }
 
 void vkpt_upscaler_frame_generation_publish_idle_status(void)

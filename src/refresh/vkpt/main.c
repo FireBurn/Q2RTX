@@ -4198,7 +4198,7 @@ R_BeginFrame_RTX(void)
 			"fallback: surface did not provide enough swapchain images");
 	else if (!qvk.framegen_present_active && !vkpt_upscaler_frame_generation_is_ready())
 		vkpt_upscaler_frame_generation_publish_status(false,
-			"fallback: upscaler/frame-generation temporal contract unavailable");
+			vkpt_upscaler_frame_generation_failure());
 	qvk.framegen_generated_frame_ready = false;
 #ifdef VKPT_UNIVERSAL_SCALERS
 	qvk.framegen_slot_count = 0;

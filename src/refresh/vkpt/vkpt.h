@@ -900,6 +900,7 @@ void vkpt_upscaler_retire(uint32_t frame_slot);
  * The presenter owns acquire/submit/present; these functions only record compute work. */
 uint32_t vkpt_upscaler_frame_generation_multiplier(void);
 const char *vkpt_upscaler_frame_generation_active_label(void);
+const char *vkpt_upscaler_frame_generation_failure(void);
 void vkpt_upscaler_frame_generation_publish_idle_status(void);
 bool vkpt_upscaler_frame_generation_is_requested(void);
 bool vkpt_upscaler_frame_generation_is_ready(void);
