@@ -216,7 +216,6 @@ typedef struct {
 
 typedef enum {
     QVF_FULLSCREEN      = BIT(0),
-    QVF_GAMMARAMP       = BIT(1),
 } vidFlags_t;
 
 typedef struct {

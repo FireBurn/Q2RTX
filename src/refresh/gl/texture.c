@@ -309,9 +309,6 @@ static void GL_LightScaleTexture(byte *in, int inwidth, int inheight, imagetype_
     int     i, c;
     byte    *p;
 
-    if (r_config.flags & QVF_GAMMARAMP)
-        return;
-
     p = in;
     c = inwidth * inheight;
 
@@ -770,13 +767,6 @@ static void GL_BuildGammaTables(void)
     }
 }
 
-static void gl_gamma_changed(cvar_t *self)
-{
-    GL_BuildGammaTables();
-    if (vid.update_gamma)
-        vid.update_gamma(gammatable);
-}
-
 static const byte dottexture[8][8] = {
     {0, 0, 0, 0, 0, 0, 0, 0},
     {0, 0, 1, 1, 0, 0, 0, 0},
@@ -997,12 +987,7 @@ void GL_InitImages(void)
     gl_partshape = Cvar_Get("gl_partshape", "0", 0);
     gl_partshape->changed = gl_partshape_changed;
 
-    if (r_config.flags & QVF_GAMMARAMP) {
-        gl_gamma->changed = gl_gamma_changed;
-        gl_gamma->flags &= ~CVAR_FILES;
-    } else {
-        gl_gamma->flags |= CVAR_FILES;
-    }
+    gl_gamma->flags |= CVAR_FILES;
 
     if (gl_static.use_shaders)
         gl_intensity->flags &= ~CVAR_FILES;
@@ -1027,11 +1012,7 @@ void GL_InitImages(void)
 
     GL_BuildIntensityTable();
 
-    if (r_config.flags & QVF_GAMMARAMP) {
-        gl_gamma_changed(gl_gamma);
-    } else {
-        GL_BuildGammaTables();
-    }
+    GL_BuildGammaTables();
 
     // FIXME: the name 'saturation' is misleading in this context
     colorscale = Cvar_ClampValue(gl_saturation, 0, 1);

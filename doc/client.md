@@ -327,7 +327,7 @@ Specifies which DMA sound driver to use. Default value is empty (detect
 automatically). Possible sound drivers are (not all of them are typically
 available at the same time, depending on how client was compiled):
   - wave — Windows waveform audio
-  - sdl — SDL2 audio
+  - sdl — SDL3 audio
 
 #### `al_device`
 Specifies the name of OpenAL device to use. Format of this value depends on
@@ -592,15 +592,11 @@ On Windows, specifies if original video mode is automatically restored when
 switching from fullscreen Q2PRO to another application or desktop.  Default
 value is 0 (don't switch video modes).
 
-#### `vid_hwgamma`
-Instructs the video driver to use hardware gamma correction for
-implementing `vid_gamma`.  Default value is 0 (use software gamma).
-
 #### `vid_driver`
 Specifies which video driver to use. Default value is empty (detect
 automatically). Possible video drivers are (not all of them are typically
 available at the same time, depending on how client was compiled):
-  - sdl — SDL2 video driver
+  - sdl — SDL3 video driver
 
 #### `vid_rtx`
 Switches between the OpenGL (0) and Vulkan RTX (1) renderers.

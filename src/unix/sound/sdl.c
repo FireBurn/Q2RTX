@@ -23,22 +23,21 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "shared/shared.h"
 #include "common/zone.h"
 #include "client/sound/dma.h"
-#include "SDL2/SDL.h"
+#include <SDL3/SDL.h>
 
-static void Filler(void *userdata, Uint8 *stream, int len)
+static SDL_AudioStream *stream;
+
+static void SDLCALL Filler(void *userdata, SDL_AudioStream *to, int len, int total)
 {
     int size = dma.samples << 1;
-    int pos = dma.samplepos << 1;
-    int wrapped = pos + len - size;
 
-    if (wrapped < 0) {
-        memcpy(stream, dma.buffer + pos, len);
-        dma.samplepos += len >> 1;
-    } else {
-        int remaining = size - pos;
-        memcpy(stream, dma.buffer + pos, remaining);
-        memcpy(stream + remaining, dma.buffer, wrapped);
-        dma.samplepos = wrapped >> 1;
+    while (len > 0) {
+        int pos = dma.samplepos << 1;
+        int part = min(len, size - pos);
+
+        SDL_PutAudioStreamData(to, dma.buffer + pos, part);
+        dma.samplepos = (pos + part) % size >> 1;
+        len -= part;
     }
 }
 
@@ -46,7 +45,8 @@ static void Shutdown(void)
 {
     Com_Printf("Shutting down SDL audio.\n");
 
-    SDL_CloseAudio();
+    SDL_DestroyAudioStream(stream);
+    stream = NULL;
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 
     Z_Freep((void**)&dma.buffer);
@@ -54,11 +54,9 @@ static void Shutdown(void)
 
 static sndinitstat_t Init(void)
 {
-    SDL_AudioSpec desired, obtained;
-    int ret;
+    SDL_AudioSpec desired;
 
-    ret = SDL_InitSubSystem(SDL_INIT_AUDIO);
-    if (ret == -1) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         Com_EPrintf("Couldn't initialize SDL audio: %s\n", SDL_GetError());
         return SIS_FAILURE;
     }
@@ -79,63 +77,50 @@ static sndinitstat_t Init(void)
         break;
     }
 
-    desired.format = AUDIO_S16LSB;
-    desired.samples = 512;
+    // SDL converts this to what the device wants
+    desired.format = SDL_AUDIO_S16LE;
     desired.channels = 2;
-    desired.callback = Filler;
-    ret = SDL_OpenAudio(&desired, &obtained);
-    if (ret == -1) {
-        Com_EPrintf("Couldn't open SDL audio: %s\n", SDL_GetError());
-        goto fail1;
-    }
 
-    if (obtained.format != AUDIO_S16LSB) {
-        Com_EPrintf("SDL audio format %d unsupported.\n", obtained.format);
-        goto fail2;
-    }
-
-    if (obtained.channels != 1 && obtained.channels != 2) {
-        Com_EPrintf("SDL audio channels %d unsupported.\n", obtained.channels);
-        goto fail2;
-    }
-
-    dma.speed = obtained.freq;
-    dma.channels = obtained.channels;
-    dma.samples = 0x8000 * obtained.channels;
+    dma.speed = desired.freq;
+    dma.channels = desired.channels;
+    dma.samples = 0x8000 * desired.channels;
     dma.submission_chunk = 1;
     dma.samplebits = 16;
     dma.buffer = Z_Mallocz(dma.samples * 2);
     dma.samplepos = 0;
 
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
+    stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &desired, Filler, NULL);
+    if (!stream) {
+        Com_EPrintf("Couldn't open SDL audio: %s\n", SDL_GetError());
+        Z_Freep((void**)&dma.buffer);
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        return SIS_FAILURE;
+    }
+
     Com_Printf("Using SDL audio driver: %s\n", SDL_GetCurrentAudioDriver());
 
-    SDL_PauseAudio(0);
+    SDL_ResumeAudioStreamDevice(stream);
 
     return SIS_SUCCESS;
-
-fail2:
-    SDL_CloseAudio();
-fail1:
-    SDL_QuitSubSystem(SDL_INIT_AUDIO);
-    return SIS_FAILURE;
 }
 
 static void BeginPainting(void)
 {
-    SDL_LockAudio();
+    SDL_LockAudioStream(stream);
 }
 
 static void Submit(void)
 {
-    SDL_UnlockAudio();
+    SDL_UnlockAudioStream(stream);
 }
 
 static void Activate(bool active)
 {
     if (active) {
-        SDL_PauseAudio(0);
+        SDL_ResumeAudioStreamDevice(stream);
     } else {
-        SDL_PauseAudio(1);
+        SDL_PauseAudioStreamDevice(stream);
     }
 }
 

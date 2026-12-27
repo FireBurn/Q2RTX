@@ -74,6 +74,21 @@ go in `baseq2/dlss4_models/{k,l,m}`, `baseq2/dlssg_models/lite` and `baseq2/xefg
 git. Dotted streaks on surfaces that cross most of the screen between real frames are in NVIDIA's
 own output too.
 
+## SDL 3 and newer libraries (2026-12-27)
+
+- SDL 3.4.22 replaces SDL 2 (`USE_SYSTEM_SDL3`; a system copy must be 3.2.12 or later). Checked live with
+  validation on X11 and Wayland, ray-traced and OpenGL: fullscreen, resizing, keys, every mouse button and wheel
+  direction, mouse motion, sound, HDR (X11 only, gamescope offers none on Wayland) and frame generation. Game
+  controllers have not been tried. SDL 3 has no hardware gamma, so `vid_hwgamma` is gone.
+- curl 8.24.0, zlib 1.4, glslang and Vulkan headers 1.4.370, current stb and tinyobjloader-c. OpenAL Soft is
+  11 commits after 1.25.2, which does not build with LLVM 23's libc++.
+- curl needs OpenSSL 3. The Linux build container only has 1.1.1, so `extern/CMakeLists.txt` uses GnuTLS there.
+- tinyobjloader-c now returns stray edges as two-vertex faces (`q2dm4.obj` has one); `bsp_mesh.c` skips them.
+- The ebuild was built and installed from this tree with system libraries and played from an empty home folder.
+- On the Gentoo hosts CMake finds the wrong path for libc++'s modules and OpenAL Soft fails to configure. Pass
+  `-DCMAKE_CXX_STDLIB_MODULES_JSON=/usr/lib64/libc++.modules.json` to a new build directory.
+- DLSS frame generation needs more than 1024 pixels on the longer side. It now says so once instead of every frame.
+
 ## GitHub builds (2026-12-26)
 
 CI had failed on both platforms since at least October. Both pass as of 86f6108c:
@@ -84,7 +99,6 @@ CI had failed on both platforms since at least October. Both pass as of 86f6108c
 - The installed CMake package had a file name `find_package` never looks for. Library CI
   now installs it and builds `examples/minimal_upscaler` against it.
 
-- SDL2 is now 2.32.10, which fixes its PipeWire code for current headers.
 - MSVC rejects `const` variables in static initialisers, C compound literals in C++ and
   `dirent.h`. MinGW accepts all three, so a MinGW build does not prove the Windows job.
 

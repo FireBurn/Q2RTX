@@ -33,7 +33,6 @@ typedef struct {
     char *(*get_mode_list)(void);
     int (*get_dpi_scale)(void);
     void (*set_mode)(void);
-    void (*update_gamma)(const byte *table);
 
     void *(*get_proc_addr)(const char *sym);
     void (*swap_buffers)(void);

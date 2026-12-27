@@ -22,8 +22,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "../../client/client.h"
 #include <time.h>
 
-#include <SDL2/SDL_joystick.h>
-#include <SDL2/SDL_gamecontroller.h>
+#include <SDL3/SDL_gamepad.h>
 
 static VkImage          img_envmap = 0;
 static VkImageView      imv_envmap = 0;
@@ -74,7 +73,7 @@ static time_t latched_local_time;
 static int current_preset = 0;
 
 static bool sdl_initialized = false;
-static SDL_GameController* game_controller = 0;
+static SDL_Gamepad* game_controller = 0;
 
 void vkpt_physical_sky_latch_local_time()
 {
@@ -297,18 +296,14 @@ vkpt_physical_sky_initialize()
 
 	if (!sdl_initialized)
 	{
-		SDL_InitSubSystem(SDL_INIT_JOYSTICK);
+		SDL_InitSubSystem(SDL_INIT_GAMEPAD);
 		sdl_initialized = true;
 	}
 
-	for (int i = 0; i < SDL_NumJoysticks(); i++)
-	{
-		if (SDL_IsGameController(i))
-		{
-			game_controller = SDL_GameControllerOpen(i);
-			break;
-		}
-	}
+	SDL_JoystickID *gamepads = SDL_GetGamepads(NULL);
+	if (gamepads && gamepads[0])
+		game_controller = SDL_OpenGamepad(gamepads[0]);
+	SDL_free(gamepads);
 
 
 
@@ -331,7 +326,7 @@ vkpt_physical_sky_destroy()
 
 	if (game_controller)
 	{
-		SDL_GameControllerClose(game_controller);
+		SDL_CloseGamepad(game_controller);
 		game_controller = 0;
 	}
 
@@ -601,8 +596,8 @@ process_gamepad_input(void)
 
 	if (game_controller && sun_gamepad->integer && !((active_sun_preset() > SUN_PRESET_NONE) && (active_sun_preset() < SUN_PRESET_COUNT)) && !sun_animate->integer)
 	{
-		float dx = SDL_GameControllerGetAxis(game_controller, sun_gamepad->integer == 1 ? SDL_CONTROLLER_AXIS_LEFTX : SDL_CONTROLLER_AXIS_RIGHTX);
-		float dy = SDL_GameControllerGetAxis(game_controller, sun_gamepad->integer == 1 ? SDL_CONTROLLER_AXIS_LEFTY : SDL_CONTROLLER_AXIS_RIGHTY);
+		float dx = SDL_GetGamepadAxis(game_controller, sun_gamepad->integer == 1 ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX);
+		float dy = SDL_GetGamepadAxis(game_controller, sun_gamepad->integer == 1 ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY);
 
 		const float deadzone = 8000.f;
 		const float limit = 32768.f - deadzone;

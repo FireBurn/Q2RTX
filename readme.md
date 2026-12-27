@@ -111,14 +111,14 @@ Note: Linux ppc64le is also known to work though not officially supported.
 | NVIDIA GPU driver <br> https://www.geforce.com/drivers  | 460.82      |
 | AMD GPU driver <br> https://www.amd.com/en/support      | 21.1.1      |
 | git <br> https://git-scm.com/downloads                  | 2.15        |
-| CMake <br> https://cmake.org/download/                  | 3.8         |
+| CMake <br> https://cmake.org/download/                  | 3.22        |
 | Vulkan SDK <br> https://www.lunarg.com/vulkan-sdk/      | 1.2.162     |
 
 ## Submodules
 
 * [zlib](https://github.com/madler/zlib)
 * [curl](https://github.com/curl/curl)
-* [SDL2](https://github.com/spurious/SDL-mirror)
+* [SDL3](https://github.com/libsdl-org/SDL)
 * [stb](https://github.com/nothings/stb)
 * [tinyobjloader-c](https://github.com/syoyo/tinyobjloader-c)
 * [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers)

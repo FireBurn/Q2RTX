@@ -21,8 +21,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define  __VKPT_H__
 
 #include <vulkan/vulkan.h>
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_vulkan.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 
 #if !defined(HAVE_M_PI)
 #define HAVE_M_PI
@@ -283,8 +283,8 @@ typedef struct QVK_s {
 	int                         effective_aa_mode;
 
 	SDL_Window                  *window;
-	uint32_t                    num_sdl2_extensions;
-	const char                  **sdl2_extensions;
+	uint32_t                    num_sdl_extensions;
+	const char * const          *sdl_extensions;
 
 	uint32_t                    current_swap_chain_image_index;
 	uint32_t                    current_frame_index;

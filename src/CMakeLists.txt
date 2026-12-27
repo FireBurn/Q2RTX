@@ -248,7 +248,6 @@ SET(SRC_WINDOWS_CLIENT
 	#windows/dinput.c
 	#windows/swimp.c
 	#windows/wgl.c
-	#unix/sdl2/sound.c
 
 SET(HEADERS_WINDOWS
 	windows/client.h
@@ -619,11 +618,7 @@ ENDIF()
 TARGET_INCLUDE_DIRECTORIES(server PRIVATE ../inc)
 
 if(TARGET client)
-    if (USE_SYSTEM_SDL2)
-        TARGET_LINK_LIBRARIES(client SDL2)
-    else()
-        TARGET_LINK_LIBRARIES(client SDL2main SDL2-static)
-    endif()
+    TARGET_LINK_LIBRARIES(client sdl)
 endif()
 
 TARGET_LINK_LIBRARIES(server z)

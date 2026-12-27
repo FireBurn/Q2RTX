@@ -57,36 +57,26 @@ if(CONFIG_BUILD_GLSLANG)
 endif()
 
 #
-# SDL 2
+# SDL 3
 #
 
 # On a 32-bit target, only the server is built, and it doesn't need SDL
 if (IS_64_BIT)
-  if (USE_SYSTEM_SDL2)
-      find_package(SDL2 REQUIRED)
-
-      add_library(SDL2 INTERFACE IMPORTED GLOBAL)
-      target_link_libraries(SDL2 INTERFACE SDL2::SDL2)
+    if (USE_SYSTEM_SDL3)
+        # 3.2.12 added whole mouse wheel steps
+        find_package(SDL3 3.2.12 REQUIRED CONFIG)
     else()
-      option(SDL_SHARED "" OFF)
-      option(SDL_STATIC "" ON)
-      option(SDL_SHARED_ENABLED_BY_DEFAULT OFF)
-      option(SDL_TEST OFF)
-
-      if (CONFIG_LINUX_STEAM_RUNTIME_SUPPORT)
-          option(INPUT_TSLIB OFF)
-      endif()
-
-      add_subdirectory(SDL2)
-
-      set_target_properties(SDL2main PROPERTIES FOLDER extern)
-      set_target_properties(SDL2-static PROPERTIES FOLDER extern)
-      set_target_properties(uninstall PROPERTIES FOLDER extern)
-      set_target_properties(sdl_headers_copy PROPERTIES FOLDER extern)
-
-      add_library(SDL2 INTERFACE IMPORTED GLOBAL)
-      target_link_libraries(SDL2 INTERFACE SDL2main SDL2-static)
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+        set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+        set(SDL_UNINSTALL OFF CACHE BOOL "" FORCE)
+        add_subdirectory(SDL3 EXCLUDE_FROM_ALL)
+        set_target_properties(SDL3-static PROPERTIES FOLDER extern)
     endif()
+
+    add_library(sdl INTERFACE IMPORTED GLOBAL)
+    target_link_libraries(sdl INTERFACE SDL3::SDL3)
 endif()
 
 #

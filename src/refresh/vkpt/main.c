@@ -43,8 +43,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "shader/vertex_buffer.h"
 
 #include <vulkan/vulkan.h>
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_vulkan.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 
 #ifdef VKPT_UNIVERSAL_SCALERS
 #include "usvk.h"
@@ -1003,27 +1003,22 @@ init_vulkan(void)
 	
 	/* instance extensions */
 
-	if (!SDL_Vulkan_GetInstanceExtensions(qvk.window, &qvk.num_sdl2_extensions, NULL)) {
-		Com_EPrintf("Couldn't get SDL2 Vulkan extension count\n");
+	qvk.sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&qvk.num_sdl_extensions);
+	if (!qvk.sdl_extensions) {
+		Com_EPrintf("Couldn't get SDL Vulkan extensions: %s\n", SDL_GetError());
 		return false;
 	}
 
-	qvk.sdl2_extensions = malloc(sizeof(char*) * qvk.num_sdl2_extensions);
-	if (!SDL_Vulkan_GetInstanceExtensions(qvk.window, &qvk.num_sdl2_extensions, qvk.sdl2_extensions)) {
-		Com_EPrintf("Couldn't get SDL2 Vulkan extensions\n");
-		return false;
+	Com_Printf("Vulkan instance extensions required by SDL: \n");
+	for (int i = 0; i < qvk.num_sdl_extensions; i++) {
+		Com_Printf("  %s\n", qvk.sdl_extensions[i]);
 	}
 
-	Com_Printf("Vulkan instance extensions required by SDL2: \n");
-	for (int i = 0; i < qvk.num_sdl2_extensions; i++) {
-		Com_Printf("  %s\n", qvk.sdl2_extensions[i]);
-	}
-
-	int num_inst_ext_max = qvk.num_sdl2_extensions + LENGTH(vk_requested_instance_extensions) + NUM_OPTIONAL_INSTANCE_EXTENSIONS;
+	int num_inst_ext_max = qvk.num_sdl_extensions + LENGTH(vk_requested_instance_extensions) + NUM_OPTIONAL_INSTANCE_EXTENSIONS;
 	const char **ext = alloca(sizeof(const char *) * num_inst_ext_max);
 	int num_inst_ext_combined = 0;
-	memcpy(ext + num_inst_ext_combined, qvk.sdl2_extensions, qvk.num_sdl2_extensions * sizeof(*qvk.sdl2_extensions));
-	num_inst_ext_combined += qvk.num_sdl2_extensions;
+	memcpy(ext + num_inst_ext_combined, qvk.sdl_extensions, qvk.num_sdl_extensions * sizeof(*qvk.sdl_extensions));
+	num_inst_ext_combined += qvk.num_sdl_extensions;
 	memcpy(ext + num_inst_ext_combined, vk_requested_instance_extensions, sizeof(vk_requested_instance_extensions));
 	num_inst_ext_combined += LENGTH(vk_requested_instance_extensions);
 
@@ -1114,8 +1109,8 @@ init_vulkan(void)
 	_VK(qvkCreateDebugUtilsMessengerEXT(qvk.instance, &dbg_create_info, NULL, &qvk.dbg_messenger));
 
 	/* create surface */
-	if(!SDL_Vulkan_CreateSurface(qvk.window, qvk.instance, &qvk.surface)) {
-		Com_EPrintf("SDL2 could not create a surface!\n");
+	if(!SDL_Vulkan_CreateSurface(qvk.window, qvk.instance, NULL, &qvk.surface)) {
+		Com_EPrintf("SDL could not create a surface: %s\n", SDL_GetError());
 		return false;
 	}
 
@@ -3871,7 +3866,7 @@ recreate_swapchain(void)
 	vkDeviceWaitIdle(qvk.device);
 	vkpt_destroy_all(VKPT_INIT_SWAPCHAIN_RECREATE);
 	destroy_swapchain();
-	SDL_Vulkan_GetDrawableSize(qvk.window, &qvk.draw_width, &qvk.draw_height);
+	SDL_GetWindowSizeInPixels(qvk.window, &qvk.draw_width, &qvk.draw_height);
 	r_config.width = qvk.draw_width;
 	r_config.height = qvk.draw_height;
 	create_swapchain();
