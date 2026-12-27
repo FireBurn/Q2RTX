@@ -1741,6 +1741,20 @@ collect_cluster_lights(bsp_mesh_t *wm, bsp_t *bsp)
 
 static tinyobj_attrib_t custom_sky_attrib;
 
+typedef struct {
+	char* data;
+	size_t size;
+} obj_file_t;
+
+static void
+read_obj_file(void* ctx, const char* filename, int is_mtl, const char* obj_filename, char** buf, size_t* len)
+{
+	// the materials aren't used
+	const obj_file_t* file = ctx;
+	*buf = is_mtl ? NULL : file->data;
+	*len = is_mtl ? 0 : file->size;
+}
+
 static uint32_t
 bsp_mesh_load_custom_sky(const char* map_name)
 {
@@ -1758,8 +1772,9 @@ bsp_mesh_load_custom_sky(const char* map_name)
 	size_t num_materials;
 
 	unsigned int flags = TINYOBJ_FLAG_TRIANGULATE;
+	obj_file_t file = { file_buffer, file_size };
 	int ret = tinyobj_parse_obj(&custom_sky_attrib, &shapes, &num_shapes, &materials,
-		&num_materials, (const char*)file_buffer, file_size, flags);
+		&num_materials, filename, read_obj_file, &file, flags);
 
 	FS_FreeFile(file_buffer);
 
@@ -1784,6 +1799,12 @@ bsp_mesh_create_custom_sky_prims(uint32_t* prim_ctr, bsp_mesh_t* wm, const bsp_t
 	for (uint32_t nprim = 0; nprim < custom_sky_attrib.num_face_num_verts; nprim++)
 	{
 		int face_num_verts = custom_sky_attrib.face_num_verts[nprim];
+		if (face_num_verts != 3) // stray edges are returned as faces with two vertices
+		{
+			face_offset += face_num_verts;
+			continue;
+		}
+
 		int i0 = custom_sky_attrib.faces[face_offset + 0].v_idx;
 		int i1 = custom_sky_attrib.faces[face_offset + 1].v_idx;
 		int i2 = custom_sky_attrib.faces[face_offset + 2].v_idx;
