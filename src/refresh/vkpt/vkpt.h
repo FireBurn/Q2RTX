@@ -169,6 +169,9 @@ typedef struct semaphore_group_s {
 	bool trace_signaled;
 } semaphore_group_t;
 
+/* USVK_FRAMEGEN_MAX_SLOTS: five generated frames and the real one. */
+#define VKPT_MAX_FRAMEGEN_SLOTS 6
+
 typedef struct QVK_s {
 	VkInstance                  instance;
 	VkPhysicalDevice            physical_device;
@@ -205,6 +208,7 @@ typedef struct QVK_s {
 	uint32_t                    gpu_slice_width_prev;
 	uint32_t                    num_swap_chain_images;
 	uint32_t                    framegen_required_swap_chain_images;
+	uint32_t                    framegen_swap_chain_multiplier;
 	VkImage*                    swap_chain_images;
 	VkImageView*                swap_chain_image_views;
 	bool*                       swap_chain_image_initialized;
@@ -212,14 +216,16 @@ typedef struct QVK_s {
 	 * presentation engine has consumed it.  Index this array by
 	 * (swapchain-image * device_count + GPU), not frame-in-flight. */
 	VkSemaphore*                swap_chain_render_finished;
-	/* A second acquired image is required for analytical frame generation: one
-	 * generated image then the real image are presented in display order. */
-	VkSemaphore                  framegen_image_available[MAX_FRAMES_IN_FLIGHT];
-	/* Keep the reusable acquire outcome intact until EndFrame builds the final
-	 * generated/real submission plan after FI has reported whether its output
-	 * is valid for presentation. */
+	/* Frame generation acquires one image per frame it shows. The first uses
+	 * the ordinary image_available semaphore, the others these. */
+	VkSemaphore                  framegen_image_available[MAX_FRAMES_IN_FLIGHT][VKPT_MAX_FRAMEGEN_SLOTS - 1];
+	/* What this frame acquired, in display order: generated images, then the
+	 * real one. EndFrame plans the submissions once it is known whether the
+	 * generated output is fit to show. */
+	uint32_t                    framegen_slot_count;
+	uint32_t                    framegen_slot_images[VKPT_MAX_FRAMEGEN_SLOTS];
+	VkSemaphore                 framegen_slot_semaphores[VKPT_MAX_FRAMEGEN_SLOTS];
 #ifdef VKPT_UNIVERSAL_SCALERS
-	UsVkFrameGenAcquiredPair    framegen_acquired_pair;
 	UsVkGpuCapabilities         usvk_caps;
 #endif
 	bool                         framegen_present_active;
@@ -856,6 +862,7 @@ extern cvar_t *cvar_flt_upscaler_reactive_mask;
 extern cvar_t *cvar_flt_upscaler_active;
 extern cvar_t *cvar_flt_upscaler_reason;
 extern cvar_t *cvar_flt_frame_generation;
+extern cvar_t *cvar_flt_frame_generation_backend;
 extern cvar_t *cvar_flt_frame_generation_multiplier;
 extern cvar_t *cvar_flt_frame_generation_min_rendered_fps;
 extern cvar_t *cvar_flt_frame_generation_active;
@@ -889,8 +896,8 @@ VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp);
 /* Called after Q2RTX's per-slot submission fence signals.  It releases FSR4
  * provider storage and, when built, FSR3 frame-generation imports. */
 void vkpt_upscaler_retire(uint32_t frame_slot);
-/* Analytical FSR3 / neural FSR4 Frame Generation is recorded after tone mapping.
- * The presenter owns acquire/submit/present; this function only records FI/OF or MLFG. */
+/* Frame generation (FSR3 analytical, FSR4 ML or DLSS) is recorded after tone mapping.
+ * The presenter owns acquire/submit/present; these functions only record compute work. */
 uint32_t vkpt_upscaler_frame_generation_multiplier(void);
 const char *vkpt_upscaler_frame_generation_active_label(void);
 void vkpt_upscaler_frame_generation_publish_idle_status(void);
@@ -901,8 +908,12 @@ bool vkpt_upscaler_frame_generation_prepare_present(void);
  * present waits from a preceding generated/real pair. */
 bool vkpt_upscaler_frame_generation_reset_pending(void);
 void vkpt_upscaler_frame_generation_publish_status(bool active, const char *reason);
+/* Prepares this frame and records the first of slot_count - 1 generated frames. */
 VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
-	bool *out_generated_frame_safe);
+	uint32_t slot_count, bool *out_generated_frame_safe);
+/* Replaces the generated image with the one for a later slot of the same frame. */
+VkResult vkpt_upscaler_frame_generation_record_slot(VkCommandBuffer cmd_buf,
+	uint32_t slot, uint32_t slot_count);
 /* Called after Q2RTX's per-slot submission fence signals, so the SDK 2.4
  * frame generator may safely free its retained imported-image views. */
 void vkpt_upscaler_frame_generation_retire(uint32_t frame_slot);

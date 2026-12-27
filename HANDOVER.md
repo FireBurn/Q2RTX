@@ -1,7 +1,78 @@
 # FidelityFX Vulkan handover
 
-Last updated: 2026-12-26, Europe/London.  Update this file at every meaningful
+Last updated: 2026-12-27, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
+
+## DLSS 4/4.5/5, new scalers and four frame generators (2026-12-27)
+
+Run on RDNA3, RDNA4 and Vega only; see below for other cards. Do not test on the RX 6800M: the laptop overheats.
+
+- `flt_upscaler dlss` runs NVIDIA's DLSS 4 network (model K) or DLSS 4.5 (models L and M) through our
+  own layer shaders. They need FP16 and 16-bit storage only; cooperative matrices make them faster.
+  `flt_dlss_backend` picks one: `dlss4_k`, `dlss45_l`, `dlss45_m`. `auto` still means K.
+- New scalers: `asr` (Arm ASR 25.06, temporal), `fsr1` and `sgsr1` (spatial).
+- `flt_frame_generation_backend` is `auto`, `fsr3`, `fsr4`, `dlss` or `xess`, independent of the scaler.
+  `auto` matches the model. All four go up to 6x with `flt_frame_generation_multiplier`, and work with
+  every scaler, spatial ones included. The presenter acquires one image per shown frame.
+- XeSS frame generation runs Intel's networks. The library test gives exactly the pixels of Intel's own
+  DLL at 1280x720, 1366x768 and 1920x1080. More than 2x is ours; Intel's DLL refuses it on AMD.
+- DLSS 5's software tier runs on 32- or 64-lane subgroups and is about twice as fast. It needs
+  32 KB of compute shared memory: values already rounded to 8-bit floats are kept as bytes. NVIDIA and
+  Intel cards always get this tier, because the two matrix tiers rely on AMD's lane order.
+- DLSS 5 shaders and graph follow DLSSNR-AMD 0.1.2.
+- XeSS runs its network at every preset and size, including DRS. It had silently fallen back to
+  the spatial prototype outside Quality at three resolutions.
+- NIS read every luma tap half a pixel off. Fixed; it now matches NVIDIA's 1.0.3 shader.
+- SGSR 2 marked every silhouette as disoccluded. It now uses Qualcomm's own depth test.
+
+| Test | R9700 | 780M | Renoir APU |
+| --- | --- | --- | --- |
+| DLSS 4, 640x360 to 1280x720 (bilinear 22.8 dB) | 29.5 dB, live | 29.5 dB, live | 29.5 dB, 19 ms |
+| DLSS 4.5 model M, same picture | 30.3 dB, 1.6 ms, live | 30.3 dB, 7.4 ms, live | 30.3 dB, 43 ms |
+| DLSS 4.5 model L, same picture | 30.2 dB, 2.2 ms, live | 30.2 dB, 11 ms, live | 30.2 dB, 50 ms |
+| XeSS frame generation 2x, 720p | 27.4 dB, 1.8 ms, live | 27.4 dB, 5.2 ms, live | 27.4 dB, 19 ms |
+| DLSS frame generation | live | live | library test, 49.9 dB, 13 ms |
+| DLSS 5 at 720p, whole frame | live, 5.2 ms FP8, 25 ms software | live, 75 ms FP16, 141 ms software | library test, 430 ms at half scale |
+| XeSS, same picture | 27.6 dB, live | 27.6 dB, live | 27.6 dB, 13 ms |
+
+Live runs used Vulkan validation. The remaining messages come from gamescope's WSI layer
+(01387, 02839) and the known FSR 4 FP8 SPIR-V ones.
+
+No NVIDIA or Intel card is here. Checked without them on 2026-12-27, with private Mesa builds in
+`~/usvk-build/mesa`. The first three pretend to be a card: the real compiler runs, the shaders do not, so
+this shows that they build, not that the picture is right.
+
+- `~/usvk-build/shim.sh navi21 COMMAND` (AMD): RDNA1, RDNA2, Vega and Navi 33 build DLSS 4, 4.5 and 5
+  and FSR 3, DLSS and XeSS frame generation. Navi 21 is the 6800M's generation. RX 500 cards lack FP16,
+  so they get every scaler that is not a neural network, and XeSS frame generation.
+- `~/usvk-build/nvshim.sh 162 COMMAND` (NVIDIA, with NVK): RTX 20, 30, 40 and 50 (162, 172, 192, 1b2)
+  build DLSS 4 and 4.5 and DLSS and XeSS frame generation. Every other scaler was built for RTX 20, and
+  the DLSS 5 shaders for RTX 20 and 50. GTX 10 has no FP16 in NVK. NVIDIA's own driver is untested.
+- `~/usvk-build/intelshim.sh dg2 COMMAND` (Intel): Tiger Lake, Meteor Lake, Arc A and B, Lunar and
+  Panther Lake build frame generation or DLSS 4 and 4.5; the DLSS 5 shaders were built for Arc A and B.
+- Mesa's software driver runs everything for real, with 8-lane subgroups. DLSS 4 and 4.5, XeSS, FSR 1
+  and 3, SGSR 1 and 2, NIS, Arm ASR and three frame generators score within 0.01 dB of the R9700.
+  DLSS 5 needs 32 lanes, so it cannot run there.
+
+The test tools stop once everything is built with `USVK_SETUP_ONLY=1`. This found and fixed:
+
+- Mesa's older Intel compiler (Arc A and before, and Arc B before Mesa 26.3) ran out of memory and
+  aborted the process on DLSS 4 K and most of DLSS 5. It now gets smaller shaders with identical
+  pictures (`needsSmallShaders`). They are 2 to 4 times slower on AMD, so only it and software drivers use them.
+- Mesa 27.0-devel crashes on two XeSS shaders on Arc B and later: `brw_nir_opt_systolic_vectorize` leaves
+  a variable behind when it gives up. Asking for 32 lanes avoids it (`needsWideDotProducts`). Worth
+  reporting to Mesa.
+- DLSS 5's software tier no longer merges layers into dispatches that wait for each other, which Vulkan
+  does not promise to work. Same bytes on the R9700, 780M and Renoir, and 8% faster on the 780M.
+
+Q2RTX lost the GPU once (ring timeout, 22:04 on 2026-12-26, first run with model M). It did not come
+back in 16 runs and 27 live switches between models. The cause is unknown.
+
+DLSS 4 and 4.5 weights come from the DLL with a stand-in CUDA library, without a GPU. DLSS frame
+generation still needs a capture. XeSS frame generation: `tools/xefg/README.md` in the library. Assets
+go in `baseq2/dlss4_models/{k,l,m}`, `baseq2/dlssg_models/lite` and `baseq2/xefg_models`, all ignored by
+git. Dotted streaks on surfaces that cross most of the screen between real frames are in NVIDIA's
+own output too.
 
 ## GitHub builds (2026-12-26)
 

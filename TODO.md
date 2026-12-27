@@ -9,7 +9,28 @@ Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 
 - [x] Render correctly with HDR and with dynamic resolution (R9700, live, validated).
 - [x] Do not offer the FP16 tier on RDNA4.
-- [ ] Check DLSS 5 in-game on the RX 6800M; only the library test has run there.
+- [ ] Check DLSS 5 in-game on the RX 6800M; only the library test has run there. Blocked: it overheats.
+- [x] Faster software tier, and 64-lane subgroups (R9700, 780M live; Renoir library test).
+
+## DLSS 4, frame generation and scaler updates (2026-12-26)
+
+- [x] DLSS 4 model K on any card, in the library and in game.
+- [x] DLSS frame generation, with any scaler, up to 6x.
+- [x] Choose the frame generation method separately from the scaler.
+- [x] XeSS network at every size; NIS sampling; SGSR 2 depth test.
+- [x] DLSS 4.5 models L and M (R9700, 780M live; Renoir library test).
+- [x] Arm ASR, FSR 1 and SGSR 1.
+- [x] XeSS frame generation (R9700, 780M live; Renoir library test).
+- [x] Frame generation up to 6x with every method and every scaler.
+- [x] DLSS 4 and 4.5 weights from the DLL without a GPU.
+- [ ] The same for DLSS frame generation weights.
+- [ ] Explain the single GPU hang on the first model M run, if it returns.
+- [x] DLSS 5 software tier within 32 KB of shared memory, for NVIDIA cards (pictures unchanged).
+- [x] Keep DLSS 5's two matrix tiers to AMD, whose lane order they rely on.
+- [x] Compile everything as RDNA1, RDNA2 and Vega; run it on a driver that is not AMD's.
+- [x] Build everything with Mesa's NVIDIA and Intel compilers; smaller shaders where Intel's runs out of memory.
+- [ ] Test on an NVIDIA and an Intel card.
+- [ ] Report the `brw_nir_opt_systolic_vectorize` crash to Mesa.
 
 ## Current priority — 2026 Upscaler Releases, SGSR 2, NIS & Regression Hardening (2026-12-10)
 

@@ -26,6 +26,9 @@ baseq2/fsr4_shaders/
 baseq2/fsr4_mlfg_shaders/
 *.xessvk
 baseq2/xess/
+baseq2/dlss4_models/
+baseq2/dlssg_models/
+baseq2/xefg_models
 *.bsp
 *.cin
 *.dds

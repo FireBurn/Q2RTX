@@ -63,6 +63,10 @@ other Vulkan applications.
   resolved. Do not leave graph recreation solely in the dispatch path: the
   resolver otherwise rejects the mismatched old graph forever as a pending
   model switch. `fsr4_recreate_context` owns the required device-idle hitch.
+- Frame generation is chosen by `flt_frame_generation_backend`, not by the scaler. Ask
+  `usvkFrameGenMaxMultiplier` for the limit; do not assume 2x.
+- DLSS and XeSS weights and converted shaders derive from NVIDIA's and Intel's DLLs.
+  `baseq2/dlss4_models`, `baseq2/dlssg_models` and `baseq2/xefg_models` stay ignored; never commit them.
 - A binary semaphore passed to WSI can remain pending after its render fence.
   On either transition between ordinary and paired generated→real presentation,
   use `ffxVkFrameGenerationTransitionNeedsQuiescence` and wait for the present

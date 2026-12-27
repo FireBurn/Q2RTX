@@ -44,12 +44,12 @@ enum
 
 #define TEXNUM_WHITE (~0)
 #define MAX_STRETCH_PICS (1<<14)
-/* A generated and a real frame may be recorded from the same engine frame.
+/* Generated frames and the real one are recorded from the same engine frame.
  * They need distinct writable final-blit descriptors while their command
  * buffers are in flight. */
-#define FINAL_BLIT_SETS_PER_FRAME 3
+#define FINAL_BLIT_SETS_PER_FRAME (VKPT_MAX_FRAMEGEN_SLOTS + 1)
 #define FINAL_BLIT_DESCRIPTOR_SLOT_PRESENT 0
-#define FINAL_BLIT_DESCRIPTOR_SLOT_SCREENSHOT 2
+#define FINAL_BLIT_DESCRIPTOR_SLOT_SCREENSHOT VKPT_MAX_FRAMEGEN_SLOTS
 
 static drawStatic_t draw = {
 	.scale = 1.0f,

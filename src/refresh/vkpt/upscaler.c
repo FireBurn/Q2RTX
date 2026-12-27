@@ -18,8 +18,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 /*
  * Native Vulkan upscaler & frame-generation integration backed directly by
- * UniversalScalers-Vulkan v2 (FSR 3.1.6, FSR 4.1.2, XeSS 2.0.2, DLSS 4.5,
- * SGSR 2, NIS v1.0.3, and FSR 3.1.6 Optical-Flow Frame Generation).
+ * UniversalScalers-Vulkan v2 (FSR 3.1.6, FSR 4.1.2, XeSS 2.0.2, DLSS 4,
+ * FSR 1, SGSR 1 and 2, NIS v1.0.3, and FSR 3.1.6 Optical-Flow Frame Generation).
  */
 
 #include "vkpt.h"
@@ -59,10 +59,11 @@ static cvar_t *cvar_flt_scaler_xess_variants_missing = NULL;
 static cvar_t *cvar_flt_scaler_dlss_backends_available = NULL;
 static cvar_t *cvar_flt_scaler_dlss_backends_missing = NULL;
 static cvar_t *cvar_flt_scaler_unavailable_summary = NULL;
-static cvar_t *cvar_flt_scaler_fsr4_fg_available = NULL;
-static cvar_t *cvar_flt_scaler_fsr4_fg_reason = NULL;
+static cvar_t *cvar_flt_scaler_fg_backends_available = NULL;
+static cvar_t *cvar_flt_scaler_fg_backends_missing = NULL;
 
 cvar_t *cvar_flt_frame_generation = NULL;
+cvar_t *cvar_flt_frame_generation_backend = NULL;
 cvar_t *cvar_flt_frame_generation_multiplier = NULL;
 cvar_t *cvar_flt_frame_generation_min_rendered_fps = NULL;
 cvar_t *cvar_flt_frame_generation_active = NULL;
@@ -259,11 +260,48 @@ static bool frame_generation_cvar_enabled(void)
                                    cvar_flt_frame_generation->string) != 0;
 }
 
+static void refresh_asset_probe(void);
+
+static bool scaler_is_spatial(UsVkScalerId scaler)
+{
+    const UsVkScalerDescriptor *d = usvkScalerGetDescriptor(scaler);
+    return d && d->family == USVK_FAMILY_SPATIAL;
+}
+
+/* Any scaler can feed any frame generator: depth and motion come from the renderer. */
+static bool select_framegen_backend(UsVkFrameGenBackend *out_backend, const char **out_why)
+{
+    const UsVkScalerId scaler = requested_scaler();
+    if (!usvkScalerHasOption(scaler, USVK_OPTION_FRAME_GEN)) {
+        if (out_backend) *out_backend = USVK_FRAMEGEN_BACKEND_FSR3;
+        if (out_why) *out_why = "needs an upscaler";
+        return false;
+    }
+    if (!cached_assets_valid)
+        refresh_asset_probe();
+    const int choice = cvar_flt_frame_generation_backend
+        ? usvkScalerOptionKeyToValue(USVK_OPTION_FRAME_GEN_BACKEND,
+                                     cvar_flt_frame_generation_backend->string)
+        : USVK_FRAMEGEN_CHOICE_AUTO;
+    return usvkSelectFrameGenBackend(&qvk.usvk_caps, &cached_assets, scaler,
+        (UsVkFrameGenChoice)choice, out_backend, out_why);
+}
+
 static UsVkFrameGenBackend requested_framegen_backend(void)
 {
-    return requested_scaler() == USVK_SCALER_FSR4
-        ? USVK_FRAMEGEN_BACKEND_FSR4_ML
-        : USVK_FRAMEGEN_BACKEND_FSR3;
+    UsVkFrameGenBackend backend;
+    (void)select_framegen_backend(&backend, NULL);
+    return backend;
+}
+
+static const char *framegen_backend_name(UsVkFrameGenBackend backend)
+{
+    switch (backend) {
+    case USVK_FRAMEGEN_BACKEND_FSR4_ML: return "FSR 4.0.2 ML";
+    case USVK_FRAMEGEN_BACKEND_DLSS:    return "DLSS";
+    case USVK_FRAMEGEN_BACKEND_XESS:    return "XeSS";
+    default:                            return "FSR 3.1.6";
+    }
 }
 
 static UsVkQualityPreset requested_quality(void)
@@ -400,6 +438,12 @@ static const char *dlss_backend_label_at(int idx)
     return (o && idx >= 0 && (size_t)idx < o->choiceCount) ? o->choices[idx].label : NULL;
 }
 
+static const char *framegen_label_at(int idx)
+{
+    const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(USVK_OPTION_FRAME_GEN_BACKEND);
+    return (o && idx >= 0 && (size_t)idx < o->choiceCount) ? o->choices[idx].label : NULL;
+}
+
 static void publish_scaler_availability(void)
 {
     if (!cvar_flt_scaler_available)
@@ -441,14 +485,20 @@ static void publish_scaler_availability(void)
     Cvar_SetByVar(cvar_flt_scaler_dlss_backends_missing, dlss_missing, FROM_CODE);
     Cvar_SetByVar(cvar_flt_scaler_unavailable_summary, scaler_missing, FROM_CODE);
 
-    if (cvar_flt_scaler_fsr4_fg_available && cvar_flt_scaler_fsr4_fg_reason) {
-        const char *fsr4_fg_why = NULL;
-        const bool fsr4_fg_ok = usvkCheckFrameGenSupport(
-            &qvk.usvk_caps, &cached_assets, USVK_SCALER_FSR4, &fsr4_fg_why);
-        Cvar_SetInteger(cvar_flt_scaler_fsr4_fg_available, fsr4_fg_ok ? 1 : 0, FROM_CODE);
-        Cvar_SetByVar(cvar_flt_scaler_fsr4_fg_reason,
-                      (!fsr4_fg_ok && fsr4_fg_why) ? fsr4_fg_why : "", FROM_CODE);
+    /* Bit 0 is Auto, which always has FSR 3 to fall back on. */
+    UsVkChoiceAvailability fg_avail[USVK_FRAMEGEN_CHOICE_COUNT];
+    char fg_missing[512] = "";
+    memset(fg_avail, 0, sizeof(fg_avail));
+    for (int i = 0; i < USVK_FRAMEGEN_CHOICE_COUNT; ++i) {
+        const char *why = NULL;
+        fg_avail[i].available = usvkSelectFrameGenBackend(&qvk.usvk_caps, &cached_assets,
+            USVK_SCALER_FSR3, (UsVkFrameGenChoice)i, NULL, &why);
+        Q_strlcpy(fg_avail[i].reason, why ? why : "", sizeof(fg_avail[i].reason));
     }
+    const uint32_t fg_mask = build_availability_mask_and_missing(
+        fg_avail, USVK_FRAMEGEN_CHOICE_COUNT, framegen_label_at, fg_missing, sizeof(fg_missing));
+    Cvar_SetInteger(cvar_flt_scaler_fg_backends_available, (int)fg_mask, FROM_CODE);
+    Cvar_SetByVar(cvar_flt_scaler_fg_backends_missing, fg_missing, FROM_CODE);
 
     for (int i = 0; i < USVK_SCALER_COUNT; ++i) {
         if (!cvar_flt_scaler_reasons[i])
@@ -785,7 +835,7 @@ static void copy_upscaled_output_to_taa(
     );
 }
 
-/* ── Frame Generation Lifecycle (FSR3 FI/OF + FSR4 MLFG) ─────────────────── */
+/* ── Frame Generation Lifecycle (FSR3 FI/OF, FSR4 MLFG, DLSS) ─────────────────── */
 
 static void destroy_frame_generation_context(void)
 {
@@ -815,15 +865,12 @@ static VkResult create_frame_generation_context(void)
     if (!cached_assets_valid)
         refresh_asset_probe();
 
-    const UsVkScalerId scaler = requested_scaler();
-    const UsVkFrameGenBackend backend = requested_framegen_backend();
+    UsVkFrameGenBackend backend;
     const char *fg_why = NULL;
-    if ((scaler != USVK_SCALER_FSR3 && scaler != USVK_SCALER_FSR4) ||
-        !usvkCheckFrameGenSupport(&qvk.usvk_caps, &cached_assets, scaler, &fg_why)) {
+    if (!select_framegen_backend(&backend, &fg_why)) {
         framegen_ctx_ok = false;
-        Com_WPrintf("FrameGen (%s): unavailable (%s)\n",
-                    scaler == USVK_SCALER_FSR4 ? "FSR4 ML" : "FSR3",
-                    fg_why ? fg_why : "unsupported for active scaler");
+        Com_WPrintf("Frame generation (%s): unavailable (%s)\n",
+                    framegen_backend_name(backend), fg_why ? fg_why : "unsupported");
         return VK_NOT_READY;
     }
 
@@ -836,7 +883,8 @@ static VkResult create_frame_generation_context(void)
     ci.displayWidth = qvk.extent_unscaled.width;
     ci.displayHeight = qvk.extent_unscaled.height;
     ci.colorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    ci.flags = 0u;
+    ci.flags = backend == USVK_FRAMEGEN_BACKEND_DLSS || backend == USVK_FRAMEGEN_BACKEND_XESS
+        ? USVK_FRAMEGEN_FLAG_LINEAR_COLOR : 0u;
     ci.backend = backend;
     ci.assetLoader = &q2_asset_loader;
 
@@ -844,8 +892,8 @@ static VkResult create_frame_generation_context(void)
     if (res != USVK_OK || !framegen_ctx) {
         framegen_ctx = NULL;
         framegen_ctx_ok = false;
-        Com_WPrintf("FrameGen (%s): context unavailable (%s)\n",
-                    backend == USVK_FRAMEGEN_BACKEND_FSR4_ML ? "FSR4 ML" : "FSR3",
+        Com_WPrintf("Frame generation (%s): context unavailable (%s)\n",
+                    framegen_backend_name(backend),
                     usvkResultToString(res));
         return VK_NOT_READY;
     }
@@ -990,10 +1038,11 @@ void vkpt_upscaler_init_cvars(void)
     cvar_flt_scaler_dlss_backends_available = Cvar_Get("flt_scaler_dlss_backends_available", "0", CVAR_ROM | CVAR_NOARCHIVE);
     cvar_flt_scaler_dlss_backends_missing   = Cvar_Get("flt_scaler_dlss_backends_missing", "", CVAR_ROM | CVAR_NOARCHIVE);
     cvar_flt_scaler_unavailable_summary     = Cvar_Get("flt_scaler_unavailable_summary", "", CVAR_ROM | CVAR_NOARCHIVE);
-    cvar_flt_scaler_fsr4_fg_available       = Cvar_Get("flt_scaler_fsr4_fg_available", "0", CVAR_ROM | CVAR_NOARCHIVE);
-    cvar_flt_scaler_fsr4_fg_reason          = Cvar_Get("flt_scaler_fsr4_fg_reason", "", CVAR_ROM | CVAR_NOARCHIVE);
+    cvar_flt_scaler_fg_backends_available       = Cvar_Get("flt_scaler_fg_backends_available", "0", CVAR_ROM | CVAR_NOARCHIVE);
+    cvar_flt_scaler_fg_backends_missing       = Cvar_Get("flt_scaler_fg_backends_missing", "", CVAR_ROM | CVAR_NOARCHIVE);
 
     cvar_flt_frame_generation                  = Cvar_Get("flt_frame_generation", "0", CVAR_ARCHIVE);
+    cvar_flt_frame_generation_backend          = Cvar_Get("flt_frame_generation_backend", "auto", CVAR_ARCHIVE);
     cvar_flt_frame_generation_multiplier       = Cvar_Get("flt_frame_generation_multiplier", "2", CVAR_ARCHIVE);
     cvar_flt_frame_generation_min_rendered_fps = Cvar_Get("flt_frame_generation_min_rendered_fps", "30", CVAR_ARCHIVE);
     cvar_flt_frame_generation_active           = Cvar_Get("flt_frame_generation_active", "0", CVAR_ROM | CVAR_NOARCHIVE);
@@ -1203,10 +1252,9 @@ uint32_t vkpt_upscaler_jitter_phase_count(void)
     if (!vkpt_upscaler_is_enabled() || !upscaler_ctx)
         return 0u;
     const UsVkScalerId active = upscaler_status.activeScaler;
-    if (active == USVK_SCALER_NIS ||
+    if (scaler_is_spatial(active) ||
         (active == USVK_SCALER_DLSS &&
-         (upscaler_status.resolvedDlssBackend == USVK_DLSS_BACKEND_SWIN_DFN ||
-          upscaler_status.resolvedDlssBackend == USVK_DLSS_BACKEND_DLSS4_K)))
+         upscaler_status.resolvedDlssBackend == USVK_DLSS_BACKEND_SWIN_DFN))
         return 0u;
     int32_t phases = usvkUpscalerGetJitterPhaseCount(
         active, qvk.extent_render.width, qvk.extent_unscaled.width);
@@ -1276,9 +1324,10 @@ VkResult vkpt_upscaler_do(VkCommandBuffer cmd_buf)
          upscaler_status.resolvedDlssBackend == USVK_DLSS_BACKEND_FSR3_EMULATED) ? USVK_SCALER_FSR3 :
         active;
 
-    const bool spatial_only = (backend_scaler == USVK_SCALER_NIS);
+    const bool spatial_only = scaler_is_spatial(backend_scaler);
     const bool uses_fsr4 = (backend_scaler == USVK_SCALER_FSR4);
-    const bool needs_masks = (backend_scaler == USVK_SCALER_FSR3 || uses_fsr4);
+    const bool needs_masks = (backend_scaler == USVK_SCALER_FSR3 ||
+                              backend_scaler == USVK_SCALER_ASR || uses_fsr4);
     uint32_t required_inputs = VKPT_TEMPORAL_INPUT_SCENE_COLOR;
     if (!spatial_only) {
         required_inputs |= VKPT_TEMPORAL_INPUT_MOTION_VECTORS |
@@ -1329,7 +1378,8 @@ VkResult vkpt_upscaler_do(VkCommandBuffer cmd_buf)
         );
     }
 
-    const bool direct_dlss = (backend_scaler == USVK_SCALER_DLSS);
+    const bool approximate_dlss = backend_scaler == USVK_SCALER_DLSS &&
+        upscaler_status.resolvedDlssBackend == USVK_DLSS_BACKEND_SWIN_DFN;
     const bool preserve_drs_history = uses_fsr4 &&
         upscaler_ctx_key.quality == USVK_QUALITY_CUSTOM &&
         frame->reset_reasons == VKPT_TEMPORAL_RESET_RENDER_SIZE_CHANGED &&
@@ -1374,7 +1424,7 @@ VkResult vkpt_upscaler_do(VkCommandBuffer cmd_buf)
         ? frame->camera.view_space_to_meters : 1.0f;
     desc.frameTimeMilliseconds = frame->frame_time_ms > 0.0f
         ? frame->frame_time_ms : 16.667f;
-    desc.preExposure = direct_dlss ? 1.0f : (float)STORAGE_SCALE_HDR;
+    desc.preExposure = approximate_dlss ? 1.0f : (float)STORAGE_SCALE_HDR;
     desc.sharpness = cvar_flt_upscaler_sharpness
         ? Q_clipf(cvar_flt_upscaler_sharpness->value, 0.0f, 1.0f) : 0.0f;
     desc.reset = upscaler_reset_next || (!frame->history_valid && !preserve_drs_history);
@@ -1422,10 +1472,9 @@ void vkpt_upscaler_retire(uint32_t frame_slot)
 uint32_t vkpt_upscaler_frame_generation_multiplier(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
-    if (requested_framegen_backend() == USVK_FRAMEGEN_BACKEND_FSR4_ML)
-        return 2u;
-    if (cvar_flt_frame_generation_multiplier && cvar_flt_frame_generation_multiplier->integer >= 2)
-        return (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, USVK_FRAMEGEN_MAX_SLOTS);
+    const int most = (int)usvkFrameGenMaxMultiplier(requested_framegen_backend());
+    if (cvar_flt_frame_generation_multiplier)
+        return (uint32_t)Q_clip(cvar_flt_frame_generation_multiplier->integer, 2, most);
 #endif
     return 2u;
 }
@@ -1433,9 +1482,8 @@ uint32_t vkpt_upscaler_frame_generation_multiplier(void)
 const char *vkpt_upscaler_frame_generation_active_label(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
-    if (framegen_ctx_ok && framegen_ctx_backend == USVK_FRAMEGEN_BACKEND_FSR4_ML)
-        return "FSR 4.0.2 ML active (2x)";
-    return va("FSR 3.1.6 active (%ux)", vkpt_upscaler_frame_generation_multiplier());
+    return va("%s active (%ux)", framegen_backend_name(framegen_ctx_backend),
+              qvk.framegen_slot_count);
 #else
     return "off";
 #endif
@@ -1445,11 +1493,8 @@ void vkpt_upscaler_frame_generation_publish_idle_status(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
     if (frame_generation_cvar_enabled()) {
-        if (!cached_assets_valid)
-            refresh_asset_probe();
-        const UsVkScalerId req = requested_scaler();
         const char *why = NULL;
-        if (!usvkCheckFrameGenSupport(&qvk.usvk_caps, &cached_assets, req, &why)) {
+        if (!select_framegen_backend(NULL, &why)) {
             vkpt_upscaler_frame_generation_publish_status(false,
                 why ? va("unavailable: %s", why) : "unavailable");
             return;
@@ -1467,12 +1512,7 @@ bool vkpt_upscaler_frame_generation_is_requested(void)
     if (cvar_flt_temporal_debug_view &&
         cvar_flt_temporal_debug_view->integer != VKPT_TEMPORAL_DEBUG_OFF)
         return false;
-    const UsVkScalerId req = requested_scaler();
-    if (req != USVK_SCALER_FSR3 && req != USVK_SCALER_FSR4)
-        return false;
-    if (!cached_assets_valid)
-        refresh_asset_probe();
-    return usvkCheckFrameGenSupport(&qvk.usvk_caps, &cached_assets, req, NULL);
+    return select_framegen_backend(NULL, NULL);
 #else
     return false;
 #endif
@@ -1487,13 +1527,9 @@ bool vkpt_upscaler_frame_generation_is_ready(void)
         cvar_flt_temporal_debug_view->integer != VKPT_TEMPORAL_DEBUG_OFF)
         return false;
     UsVkScalerId active = USVK_SCALER_OFF;
-    if (!resolve_upscaler(&active, NULL))
+    if (!resolve_upscaler(&active, NULL) && active != USVK_SCALER_DLSS5)
         return false;
-    if (active != USVK_SCALER_FSR3 && active != USVK_SCALER_FSR4)
-        return false;
-    const UsVkFrameGenBackend want_backend = (active == USVK_SCALER_FSR4)
-        ? USVK_FRAMEGEN_BACKEND_FSR4_ML
-        : USVK_FRAMEGEN_BACKEND_FSR3;
+    const UsVkFrameGenBackend want_backend = requested_framegen_backend();
 
     return framegen_ctx_ok && framegen_ctx &&
            framegen_ctx_backend == want_backend &&
@@ -1580,8 +1616,62 @@ void vkpt_upscaler_frame_generation_publish_status(bool active, const char *reas
 #endif
 }
 
+#ifdef VKPT_UNIVERSAL_SCALERS
+static UsVkFrameGenDispatchDesc framegen_dispatch;
+
+static VkResult dispatch_generated_frame(VkCommandBuffer cmd_buf, uint32_t slot, uint32_t slot_count)
+{
+    const VkImageSubresourceRange color_range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    framegen_dispatch.commandBuffer = cmd_buf;
+    framegen_dispatch.interpolationPhase = (float)(slot + 1u) / (float)slot_count;
+    const UsVkResult r = usvkFrameGenDispatch(framegen_ctx, &framegen_dispatch);
+    if (r != USVK_OK) {
+        framegen_reset_next = true;
+        Com_WPrintf("Frame generation (%s): dispatch failed (%s)\n",
+                    framegen_backend_name(framegen_ctx_backend), usvkResultToString(r));
+        return VK_ERROR_UNKNOWN;
+    }
+
+    IMAGE_BARRIER_STAGES(cmd_buf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        .image = qvk.images[VKPT_IMG_FSR_FRAMEGEN_OUTPUT],
+        .subresourceRange = color_range,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+    );
+    return VK_SUCCESS;
+}
+#endif
+
+VkResult vkpt_upscaler_frame_generation_record_slot(VkCommandBuffer cmd_buf,
+    uint32_t slot, uint32_t slot_count)
+{
+#ifdef VKPT_UNIVERSAL_SCALERS
+    const VkImageSubresourceRange color_range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    if (!framegen_ctx)
+        return VK_NOT_READY;
+    IMAGE_BARRIER_STAGES(cmd_buf, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        .image = qvk.images[VKPT_IMG_FSR_FRAMEGEN_OUTPUT],
+        .subresourceRange = color_range,
+        .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+    );
+    return dispatch_generated_frame(cmd_buf, slot, slot_count);
+#else
+    (void)cmd_buf;
+    (void)slot;
+    (void)slot_count;
+    return VK_NOT_READY;
+#endif
+}
+
 VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
-    bool *out_generated_frame_safe)
+    uint32_t slot_count, bool *out_generated_frame_safe)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
     const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
@@ -1602,7 +1692,7 @@ VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
         frame->inputs.device_depth_description.convention !=
             VKPT_TEMPORAL_DEPTH_DEVICE_ZERO_TO_ONE) {
         framegen_reset_next = true;
-        Com_WPrintf("FSR3 FG: temporal inputs rejected: %s\n",
+        Com_WPrintf("Frame generation: temporal inputs rejected: %s\n",
                     temporal_reason[0] ? temporal_reason : "unsupported projection/depth convention");
         return VK_NOT_READY;
     }
@@ -1666,8 +1756,8 @@ VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
     UsVkResult r = usvkFrameGenPrepare(framegen_ctx, &fg_prep);
     if (r != USVK_OK) {
         framegen_reset_next = true;
-        Com_WPrintf("FrameGen (%s): prepare failed (%s)\n",
-                    framegen_ctx_backend == USVK_FRAMEGEN_BACKEND_FSR4_ML ? "FSR4 ML" : "FSR3",
+        Com_WPrintf("Frame generation (%s): prepare failed (%s)\n",
+                    framegen_backend_name(framegen_ctx_backend),
                     usvkResultToString(r));
         return VK_ERROR_UNKNOWN;
     }
@@ -1692,24 +1782,10 @@ VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
     fg_disp.transferFunction = fg_prep.transferFunction;
     fg_disp.reset = fg_prep.reset;
 
-    r = usvkFrameGenDispatch(framegen_ctx, &fg_disp);
-    if (r != USVK_OK) {
-        framegen_reset_next = true;
-        Com_WPrintf("FrameGen (%s): dispatch failed (%s)\n",
-                    framegen_ctx_backend == USVK_FRAMEGEN_BACKEND_FSR4_ML ? "FSR4 ML" : "FSR3",
-                    usvkResultToString(r));
-        return VK_ERROR_UNKNOWN;
-    }
-
-    IMAGE_BARRIER_STAGES(cmd_buf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-        .image = qvk.images[VKPT_IMG_FSR_FRAMEGEN_OUTPUT],
-        .subresourceRange = color_range,
-        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-        .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
-        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-    );
+    framegen_dispatch = fg_disp;
+    const VkResult dispatched = dispatch_generated_frame(cmd_buf, 0, slot_count);
+    if (dispatched != VK_SUCCESS)
+        return dispatched;
 
     framegen_reset_next = false;
     if (out_generated_frame_safe)
@@ -1717,6 +1793,7 @@ VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
     return VK_SUCCESS;
 #else
     (void)cmd_buf;
+    (void)slot_count;
     if (out_generated_frame_safe)
         *out_generated_frame_safe = false;
     return VK_NOT_READY;
