@@ -88,8 +88,8 @@ A user ran library a05286b on an RTX 5090 (Windows 11, driver 617.42; library is
 
 Cause still unknown: DLSS 4.5 (M and L) gives a damaged picture there (23.81 and 21.56 dB, 30.32 and 30.24 here); Auto
 uses K, which is fine. FSR 4 `412_lite_i8` and `412_i8_2` lose 1 to 2 dB. Ruled out for DLSS 4.5 by changing the shaders
-here: FP16 rounding and denormals, undefined values, NaN in min and max, missing image barriers. Next step: have that
-card save each stage's result and compare it with ours.
+here: FP16 rounding and denormals, undefined values, NaN in min and max, missing image barriers. Next step: the
+user was asked on the issue to run `usvk_upscale_quality ... --stages FILE` on both of their cards and `compare` the files.
 
 No NVIDIA or Intel card is here. Checked without them on 2026-12-27, with private Mesa builds in
 `~/usvk-build/mesa`. The first three pretend to be a card: the real compiler runs, the shaders do not, so
