@@ -85,6 +85,12 @@ static bool locate_model_dir(char *out_dir, size_t out_size)
         return true;
     }
 
+    const char *shared = vkpt_upscaler_shared_folder("dlss_models");
+    if (has_nr_model_pack(shared)) {
+        Q_strlcpy(out_dir, shared, out_size);
+        return true;
+    }
+
     char candidate[MAX_OSPATH];
     if (fs_gamedir[0]) {
         Q_snprintf(candidate, sizeof(candidate), "%s/dlss_models", fs_gamedir);
@@ -127,6 +133,8 @@ static void dlss_nr_build_eval_inputs(UsVkGpuCapabilities *out_caps,
         out_assets->hasNrFullModel = file_exists_in_dir(model_dir, "CC_SILVER_AARDWOLD.bin");
         out_assets->hasNrCompactFp8Model = file_exists_in_dir(model_dir, "CC_SMALL_FP8.bin");
     }
+    if (vkpt_upscaler_is_fetching()) /* the menu should not undo a choice that is about to work */
+        out_assets->hasNrFullModel = out_assets->hasNrCompactFp8Model = true;
 }
 
 static uint32_t build_choice_mask_and_summary(
@@ -191,7 +199,7 @@ static void dlss_nr_publish_status(const char *reason)
     UsVkChoiceAvailability mode_avail[USVK_NR_MODE_COUNT];
     UsVkChoiceAvailability tier_avail[USVK_NR_TIER_COUNT];
     dlss_nr_build_eval_inputs(&eval_caps, &eval_assets);
-    usvkEvaluateDlssNrOptions(&eval_caps, &eval_assets, mode_avail, tier_avail);
+    usvkEvaluateDlssNrOptions(&eval_caps, &eval_assets, mode_avail, USVK_NR_MODE_COUNT, tier_avail, USVK_NR_TIER_COUNT);
 
     char mode_summary[256] = "";
     char tier_summary[256] = "";
@@ -340,18 +348,29 @@ VkResult vkpt_dlss_nr_initialize(void)
         }
     }
 
+    vkpt_dlss_nr_files_changed();
+    return VK_SUCCESS;
+}
+
+void vkpt_dlss_nr_files_changed(void)
+{
     char model_dir[MAX_OSPATH];
+    if (!cvar_flt_dlss_nr)
+        return;
+    if (dlss_nr_ctx) {
+        dlss_nr_publish_status(NULL);
+        return;
+    }
     if (!dlss_nr_caps_probed || !dlss_nr_caps.supportsWave32SwMma) {
         dlss_nr_publish_status(dlss_nr_caps.reason[0] ? dlss_nr_caps.reason : "unavailable: unsupported GPU");
     } else if (!locate_model_dir(model_dir, sizeof(model_dir))) {
-        dlss_nr_publish_status("unavailable: missing baseq2/dlss_models/*.bin");
+        dlss_nr_publish_status("unavailable: its files are not here");
     } else {
         dlss_nr_publish_status(va("off (ready: %s)", usvkNrGetTierName(dlss_nr_caps.recommendedTier)));
     }
 
     dlss_nr_init_failed = false;
     dlss_nr_reset_next = true;
-    return VK_SUCCESS;
 }
 
 VkResult vkpt_dlss_nr_destroy(void)
@@ -454,13 +473,19 @@ void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf)
 
         char model_dir[MAX_OSPATH];
         if (!locate_model_dir(model_dir, sizeof(model_dir))) {
-            Com_WPrintf("DLSS 5 NR: model pack (CC_SILVER_AARDWOLD.bin / CC_SMALL_FP8.bin) not found under dlss_models/; disabling.\n");
+            if (vkpt_upscaler_is_fetching()) {
+                const char *status = "getting its files, then it starts by itself";
+                if (strcmp(cvar_flt_dlss_nr_reason->string, status) != 0)
+                    dlss_nr_publish_status(status);
+                return;
+            }
+            Com_WPrintf("DLSS 5: its files are not here. They are downloaded at the start if flt_fetch_models is 1.\n");
             dlss_nr_init_failed = true;
             dlss_nr_failed_mode = want_mode;
             dlss_nr_failed_tier = want_tier;
             dlss_nr_failed_scale = want_scale;
             dlss_nr_failed_temporal = want_temporal;
-            dlss_nr_publish_status("unavailable: missing baseq2/dlss_models/*.bin");
+            dlss_nr_publish_status("unavailable: its files are not here");
             return;
         }
 
@@ -606,6 +631,10 @@ VkResult vkpt_dlss_nr_initialize(void)
 VkResult vkpt_dlss_nr_destroy(void)
 {
     return VK_SUCCESS;
+}
+
+void vkpt_dlss_nr_files_changed(void)
+{
 }
 
 bool vkpt_dlss_nr_is_requested(void)

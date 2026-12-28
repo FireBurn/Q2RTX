@@ -896,6 +896,9 @@ VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp);
 /* Called after Q2RTX's per-slot submission fence signals.  It releases FSR4
  * provider storage and, when built, FSR3 frame-generation imports. */
 void vkpt_upscaler_retire(uint32_t frame_slot);
+/* Folder of converted files that games share, or NULL. */
+const char *vkpt_upscaler_shared_folder(const char *name);
+bool vkpt_upscaler_is_fetching(void);
 /* Frame generation (FSR3 analytical, FSR4 ML or DLSS) is recorded after tone mapping.
  * The presenter owns acquire/submit/present; these functions only record compute work. */
 uint32_t vkpt_upscaler_frame_generation_multiplier(void);
@@ -939,6 +942,7 @@ void vkpt_tone_mapping_draw_debug(void);
 VkResult vkpt_dlss_nr_initialize(void);
 VkResult vkpt_dlss_nr_destroy(void);
 bool vkpt_dlss_nr_is_requested(void);
+void vkpt_dlss_nr_files_changed(void);
 void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf);
 
 VkResult vkpt_shadow_map_initialize(void);

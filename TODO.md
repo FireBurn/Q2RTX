@@ -23,12 +23,18 @@ Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 - [x] XeSS frame generation (R9700, 780M live; Renoir library test).
 - [x] Frame generation up to 6x with every method and every scaler.
 - [x] DLSS 4 and 4.5 weights from the DLL without a GPU.
-- [ ] The same for DLSS frame generation weights.
+- [x] The same for DLSS frame generation weights.
 - [ ] Explain the single GPU hang on the first model M run, if it returns.
 - [x] DLSS 5 software tier within 32 KB of shared memory, for NVIDIA cards (pictures unchanged).
 - [x] Keep DLSS 5's two matrix tiers to AMD, whose lane order they rely on.
 - [x] Compile everything as RDNA1, RDNA2 and Vega; run it on a driver that is not AMD's.
 - [x] Build everything with Mesa's NVIDIA and Intel compilers; smaller shaders where Intel's runs out of memory.
+- [x] Fetch and convert FSR 4 and its frame generation on the first start.
+- [x] The same for XeSS and its frame generation.
+- [x] The same for DLSS 4, 4.5, DLSS frame generation and DLSS 5.
+- [x] Do it all in C++, in a folder that games share, with old versions cleaned up.
+- [x] Let a newer library replace the one in the game.
+- [ ] Try the first-start fetch on Windows.
 - [ ] Test on an NVIDIA and an Intel card.
 - [ ] Report the `brw_nir_opt_systolic_vectorize` crash to Mesa.
 

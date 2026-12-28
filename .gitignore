@@ -29,6 +29,7 @@ baseq2/xess/
 baseq2/dlss4_models/
 baseq2/dlssg_models/
 baseq2/xefg_models
+baseq2/tools/
 *.bsp
 *.cin
 *.dds

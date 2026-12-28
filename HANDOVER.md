@@ -1,9 +1,9 @@
 # FidelityFX Vulkan handover
 
-Last updated: 2026-12-27, Europe/London.  Update this file at every meaningful
+Last updated: 2026-12-28, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
 
-## DLSS 4/4.5/5, new scalers and four frame generators (2026-12-27)
+## DLSS 4/4.5/5, new scalers and four frame generators (2026-12-28)
 
 Run on RDNA3, RDNA4 and Vega only; see below for other cards. Do not test on the RX 6800M: the laptop overheats.
 
@@ -25,9 +25,37 @@ Run on RDNA3, RDNA4 and Vega only; see below for other cards. Do not test on the
 - NIS read every luma tap half a pixel off. Fixed; it now matches NVIDIA's 1.0.3 shader.
 - SGSR 2 marked every silhouette as disoccluded. It now uses Qualcomm's own depth test.
 
+- FSR 4, XeSS, DLSS 4 and 4.5 and the frame generators set themselves up. When a card can use one and its files are
+  missing, the library runs `usvk-setup` in the background: up to 410 MB from AMD's, Intel's and NVIDIA's
+  repositories, checked by SHA-256, converted, and switched on without a restart. `flt_fetch_models 0` turns it off.
+- Since library 2.1.0 (2026-12-28) all of this is C++, in the library's `tools/setup`, and needs no Python. All 2,118
+  files equal those of the Python tools byte for byte. Weights equal the earlier captures, apart from rounding in the
+  last bit or two of 7,018 values of DLSS 4 K.
+- The files are in a folder that games share: `~/.local/share/universal-scalers`, or `%LOCALAPPDATA%\UniversalScalers`.
+  Files that an earlier Q2RTX put in the user's `baseq2` are moved there if they are current. Each set has a version;
+  old ones are removed when nothing uses them. `usvk-setup` lives in `baseq2/tools/universal-scalers`.
+- A newer library can replace the one in the game: `usvk-setup install-library`. The console says which is in use.
+  Checked live with a build numbered 2.2.0: DLSS 5 with DLSS frame generation, FSR 3, FSR 4, XeSS, DLSS 4 and NIS.
+- Checked live with validation on the R9700 (first start with older files) and 780M (from the shared folder). Checked
+  outside the game: a download from nothing, two programs at once, a download killed halfway, no network, no glslang.
+  On Windows it has only been compiled.
+- DLSS 5 is fetched like the rest since 2026-12-28. NVIDIA does not offer `nvngx_dlssnr.dll` for download: it is not in
+  drivers 621.47 or 621.73.07, nor in the list of their updater,
+  `https://ngx.download.nvidia.com/models/org/nvidia/team/ngx/models/config/versions/2/files/nvngx_server_config.txt`.
+  So it comes from the release `dlssnr-310.9.16-nvidia` of `RankFTW/rhi-repo`, and must have the checksum of the signed
+  310.9.16. If that release goes away, `Source sources[]` in `tools/setup/main.cpp` needs another. Both models equal the
+  Python converter's byte for byte.
+- While files are on their way the menu counts them as here. Before, opening the menu during the first download set the
+  scaler to Off. Checked live on the R9700 with empty folders: DLSS 5 and DLSS 4 with DLSS frame generation
+  start by themselves when their files are ready; without a network the game goes on and tries again at the next start.
+- DLSS 4 K froze the game for 70 s the first time, compiling NVIDIA's own layer shaders. The library's
+  `layer_matrix.comp` replaces them: 1 s, same quality, faster. Cards without cooperative matrices start on small
+  shaders after a few seconds and switch to the fast ones when those have compiled in the background. Quitting or changing
+  scaler before that waits for the compiler.
+
 | Test | R9700 | 780M | Renoir APU |
 | --- | --- | --- | --- |
-| DLSS 4, 640x360 to 1280x720 (bilinear 22.8 dB) | 29.5 dB, live | 29.5 dB, live | 29.5 dB, 19 ms |
+| DLSS 4, 640x360 to 1280x720 (bilinear 22.8 dB) | 29.5 dB, 1.2 ms, live | 29.5 dB, 4.8 ms, live | 29.5 dB, 19 ms |
 | DLSS 4.5 model M, same picture | 30.3 dB, 1.6 ms, live | 30.3 dB, 7.4 ms, live | 30.3 dB, 43 ms |
 | DLSS 4.5 model L, same picture | 30.2 dB, 2.2 ms, live | 30.2 dB, 11 ms, live | 30.2 dB, 50 ms |
 | XeSS frame generation 2x, 720p | 27.4 dB, 1.8 ms, live | 27.4 dB, 5.2 ms, live | 27.4 dB, 19 ms |
@@ -68,8 +96,7 @@ The test tools stop once everything is built with `USVK_SETUP_ONLY=1`. This foun
 Q2RTX lost the GPU once (ring timeout, 22:04 on 2026-12-26, first run with model M). It did not come
 back in 16 runs and 27 live switches between models. The cause is unknown.
 
-DLSS 4 and 4.5 weights come from the DLL with a stand-in CUDA library, without a GPU. DLSS frame
-generation still needs a capture. XeSS frame generation: `tools/xefg/README.md` in the library. Assets
+XeSS frame generation: `tools/xefg/README.md` in the library. Assets
 go in `baseq2/dlss4_models/{k,l,m}`, `baseq2/dlssg_models/lite` and `baseq2/xefg_models`, all ignored by
 git. Dotted streaks on surfaces that cross most of the screen between real frames are in NVIDIA's
 own output too.

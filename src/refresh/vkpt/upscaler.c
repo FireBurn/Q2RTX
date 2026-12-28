@@ -38,6 +38,8 @@ cvar_t *cvar_flt_upscaler_quality = NULL;
 cvar_t *cvar_flt_upscaler_sharpness = NULL;
 cvar_t *cvar_flt_upscaler_reactive_mask = NULL;
 static cvar_t *cvar_flt_fsr4_variant = NULL;
+static cvar_t *cvar_flt_fetch_models = NULL;
+static bool fetching;
 static cvar_t *cvar_flt_xess_variant = NULL;
 static cvar_t *cvar_flt_dlss_backend = NULL;
 static cvar_t *cvar_flt_dlss_preset = NULL;
@@ -191,6 +193,13 @@ static const UsVkAssetLoader q2_asset_loader = {
     .freeBinary = q2_asset_free,
     .fileExists = q2_asset_exists,
 };
+
+static UsVkAssets *shared_assets = NULL;
+
+static const UsVkAssetLoader *asset_loader(void)
+{
+    return shared_assets ? usvkAssetsGetLoader(shared_assets) : &q2_asset_loader;
+}
 
 /* ── Upscaler & Frame-Generation State ───────────────────────────────────── */
 
@@ -382,7 +391,7 @@ static bool config_key_equal(const UpscalerConfigKey *a, const UpscalerConfigKey
 
 static void refresh_asset_probe(void)
 {
-    usvkProbeInstalledAssets(&q2_asset_loader, &cached_assets);
+    usvkProbeInstalledAssets(asset_loader(), &cached_assets);
     cached_assets_valid = true;
 }
 
@@ -461,10 +470,12 @@ static void publish_scaler_availability(void)
     UsVkChoiceAvailability xess_avail[USVK_XESS_VARIANT_COUNT];
     UsVkChoiceAvailability dlss_avail[USVK_DLSS_BACKEND_COUNT];
 
-    usvkEvaluateScalers(&qvk.usvk_caps, &cached_assets, scaler_avail);
-    usvkEvaluateFsr4Variants(&qvk.usvk_caps, &cached_assets, fsr4_avail);
-    usvkEvaluateXessVariants(&qvk.usvk_caps, &cached_assets, xess_avail);
-    usvkEvaluateDlssBackends(&qvk.usvk_caps, &cached_assets, dlss_avail);
+    /* Files on their way count as here, or the menu would undo a choice that is about to work. */
+    const UsVkInstalledAssets *assets = fetching ? NULL : &cached_assets;
+    usvkEvaluateScalers(&qvk.usvk_caps, assets, scaler_avail, USVK_SCALER_COUNT);
+    usvkEvaluateFsr4Variants(&qvk.usvk_caps, assets, fsr4_avail, USVK_FSR4_VARIANT_COUNT);
+    usvkEvaluateXessVariants(&qvk.usvk_caps, assets, xess_avail, USVK_XESS_VARIANT_COUNT);
+    usvkEvaluateDlssBackends(&qvk.usvk_caps, assets, dlss_avail, USVK_DLSS_BACKEND_COUNT);
 
     char scaler_missing[512] = "";
     char fsr4_missing[512] = "";
@@ -495,7 +506,7 @@ static void publish_scaler_availability(void)
     memset(fg_avail, 0, sizeof(fg_avail));
     for (int i = 0; i < USVK_FRAMEGEN_CHOICE_COUNT; ++i) {
         const char *why = NULL;
-        fg_avail[i].available = usvkSelectFrameGenBackend(&qvk.usvk_caps, &cached_assets,
+        fg_avail[i].available = usvkSelectFrameGenBackend(&qvk.usvk_caps, assets,
             USVK_SCALER_FSR3, (UsVkFrameGenChoice)i, NULL, &why);
         Q_strlcpy(fg_avail[i].reason, why ? why : "", sizeof(fg_avail[i].reason));
     }
@@ -602,7 +613,7 @@ static bool upscaler_ensure_context(void)
     ci.dlssPreset = want.dlss_preset;
     ci.useReactiveMask = want.reactive_mask;
     ci.frameSlots = MAX_FRAMES_IN_FLIGHT;
-    ci.assetLoader = &q2_asset_loader;
+    ci.assetLoader = asset_loader();
     ci.capabilities = &qvk.usvk_caps;
 
     // Gracefully fall back to AUTO if a portable config selects a GPU-specific sub-variant
@@ -895,7 +906,7 @@ static VkResult create_frame_generation_context(void)
     ci.flags = backend == USVK_FRAMEGEN_BACKEND_DLSS || backend == USVK_FRAMEGEN_BACKEND_XESS
         ? USVK_FRAMEGEN_FLAG_LINEAR_COLOR : 0u;
     ci.backend = backend;
-    ci.assetLoader = &q2_asset_loader;
+    ci.assetLoader = asset_loader();
 
     UsVkResult res = usvkFrameGenCreate(&ci, &framegen_ctx);
     if (res != USVK_OK || !framegen_ctx) {
@@ -1033,6 +1044,7 @@ void vkpt_upscaler_init_cvars(void)
     cvar_flt_upscaler_quality       = Cvar_Get("flt_upscaler_quality", "performance", CVAR_ARCHIVE);
     cvar_flt_upscaler_sharpness     = Cvar_Get("flt_upscaler_sharpness", "0", CVAR_ARCHIVE);
     cvar_flt_upscaler_reactive_mask = Cvar_Get("flt_upscaler_reactive_mask", "1", CVAR_ARCHIVE);
+    cvar_flt_fetch_models           = Cvar_Get("flt_fetch_models", "1", CVAR_ARCHIVE);
     cvar_flt_fsr4_variant           = Cvar_Get("flt_fsr4_variant", "auto", CVAR_ARCHIVE);
     cvar_flt_xess_variant           = Cvar_Get("flt_xess_variant", "auto", CVAR_ARCHIVE);
     cvar_flt_dlss_backend           = Cvar_Get("flt_dlss_backend", "auto", CVAR_ARCHIVE);
@@ -1136,12 +1148,71 @@ void vkpt_upscaler_request_reset(void)
 #endif
 }
 
+#ifdef VKPT_UNIVERSAL_SCALERS
+static void open_assets(void)
+{
+    char setup_dir[MAX_OSPATH], adopt_dir[MAX_OSPATH];
+    Q_snprintf(setup_dir, sizeof(setup_dir), "%s/" BASEGAME "/tools/universal-scalers", sys_basedir->string);
+    // Where versions before 2.1 of the library had them.
+    Q_snprintf(adopt_dir, sizeof(adopt_dir), "%s/" BASEGAME,
+               sys_homedir->string[0] ? sys_homedir->string : sys_basedir->string);
+    const UsVkAssetsInfo info = {
+        .application = "q2rtx",
+        .ownFiles = &q2_asset_loader,
+        .setupDir = setup_dir,
+        .adoptDir = adopt_dir,
+    };
+    const UsVkResult result = usvkAssetsOpen(&info, &shared_assets);
+    if (result != USVK_OK)
+        Com_WPrintf("Upscaler files: the shared folder cannot be used (%s)\n", usvkResultToString(result));
+}
+
+static void fetch_missing_models(void)
+{
+    if (!cvar_flt_fetch_models->integer || !usvkAssetsNeedFetch(shared_assets, &qvk.usvk_caps))
+        return;
+    const UsVkResult result = usvkAssetsFetch(shared_assets, &qvk.usvk_caps);
+    if (result == USVK_OK) {
+        fetching = true;
+        Com_Printf("Upscaler files: preparing in the background. Set flt_fetch_models 0 to prevent this.\n");
+        publish_scaler_availability();
+    } else
+        Com_WPrintf("Upscaler files: usvk-setup, which prepares them, does not start (%s)\n", usvkResultToString(result));
+}
+
+// True once, when there may be new files.
+static bool poll_models(void)
+{
+    char line[256];
+    UsVkFetchState state;
+    while ((state = usvkAssetsPoll(shared_assets, line, sizeof(line))) == USVK_FETCH_RUNNING && line[0])
+        Com_Printf("%s\n", line);
+    fetching = state == USVK_FETCH_RUNNING;
+    if (state == USVK_FETCH_FAILED)
+        Com_WPrintf("Upscaler files: not everything could be prepared. This is tried again at the next start.\n");
+    return state == USVK_FETCH_DONE || state == USVK_FETCH_FAILED;
+}
+
+bool vkpt_upscaler_is_fetching(void)
+{
+    return fetching;
+}
+
+const char *vkpt_upscaler_shared_folder(const char *name)
+{
+    return usvkAssetsGetFolder(shared_assets, name);
+}
+#endif
+
 VkResult vkpt_upscaler_initialize(void)
 {
     vkpt_upscaler_init_cvars();
 #ifdef VKPT_UNIVERSAL_SCALERS
+    Com_Printf("UniversalScalers-Vulkan %s\n", usvkGetLibraryDescription());
+    open_assets();
     refresh_asset_probe();
     publish_scaler_availability();
+    fetch_missing_models();
 #endif
     return VK_SUCCESS;
 }
@@ -1151,6 +1222,8 @@ VkResult vkpt_upscaler_destroy(void)
 #ifdef VKPT_UNIVERSAL_SCALERS
     destroy_frame_generation_context();
     destroy_upscaler_context();
+    usvkAssetsClose(shared_assets);
+    shared_assets = NULL;
     upscaler_has_failed_key = false;
 #endif
     return VK_SUCCESS;
@@ -1471,6 +1544,17 @@ VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp)
 void vkpt_upscaler_retire(uint32_t frame_slot)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
+    if (poll_models()) {
+        refresh_asset_probe();
+        publish_scaler_availability();
+        vkpt_dlss_nr_files_changed();
+        upscaler_has_failed_key = false;
+        framegen_failure[0] = 0;
+        if (upscaler_ctx && (upscaler_ctx_key.scaler == USVK_SCALER_AUTO ||
+                             upscaler_ctx_key.scaler == USVK_SCALER_XESS ||
+                             upscaler_ctx_key.scaler == USVK_SCALER_DLSS))
+            destroy_upscaler_context();
+    }
     if (frame_slot < MAX_FRAMES_IN_FLIGHT && upscaler_frame_ids[frame_slot] && upscaler_ctx) {
         (void)usvkUpscalerRetireFrame(upscaler_ctx, upscaler_frame_ids[frame_slot]);
         upscaler_frame_ids[frame_slot] = 0u;

@@ -560,9 +560,7 @@ IF (TARGET client)
         TARGET_LINK_LIBRARIES(client vulkan)
         ENDIF()
         IF (CONFIG_VKPT_UNIVERSAL_SCALERS)
-            TARGET_LINK_LIBRARIES(client
-                UniversalScalers::Catalog
-                UniversalScalers::Vulkan)
+            TARGET_LINK_LIBRARIES(client UniversalScalers::Vulkan)
             TARGET_COMPILE_DEFINITIONS(client PRIVATE VKPT_UNIVERSAL_SCALERS=1)
         ENDIF()
     ENDIF()
@@ -715,6 +713,35 @@ ELSE()
     )
 ENDIF()
 
+IF(TARGET usvk_setup)
+    # Beside the game data, which every package includes.
+    SET(SETUP_DIR "${CMAKE_SOURCE_DIR}/baseq2/tools/universal-scalers")
+    SET_TARGET_PROPERTIES(usvk_setup PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${SETUP_DIR}$<0:>")
+    FILE(READ "${CMAKE_SOURCE_DIR}/extern/UniversalScalers-Vulkan/upstream/dxil-spirv/LICENSES.txt" SETUP_LICENSES)
+    FILE(READ "${CMAKE_SOURCE_DIR}/extern/UniversalScalers-Vulkan/upstream/zstd-1.6.0/LICENSE" ZSTD_LICENSE)
+    FILE(WRITE "${SETUP_DIR}/usvk-setup-licenses.txt" "${SETUP_LICENSES}\n\nzstd\n\n${ZSTD_LICENSE}")
+    IF(TARGET client)
+        ADD_DEPENDENCIES(client usvk_setup)
+    ENDIF()
+    # Without this the DLSS sets need glslang from the system.
+    IF(TARGET glslang-standalone)
+        CONFIGURE_FILE("${CMAKE_SOURCE_DIR}/extern/glslang/LICENSE.txt"
+            "${SETUP_DIR}/glslang-licenses.txt" COPYONLY)
+        IF(CMAKE_STRIP AND NOT MSVC)
+            SET(STRIP_GLSLANG COMMAND ${CMAKE_STRIP}
+                "${SETUP_DIR}/$<TARGET_FILE_NAME:glslang-standalone>")
+        ENDIF()
+        ADD_CUSTOM_TARGET(upscaler_glslang ALL
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:glslang-standalone>
+                "${SETUP_DIR}/"
+            ${STRIP_GLSLANG}
+            DEPENDS glslang-standalone)
+        IF(TARGET client)
+            ADD_DEPENDENCIES(client upscaler_glslang)
+        ENDIF()
+    ENDIF()
+ENDIF()
+
 IF(CONFIG_LINUX_PACKAGING_SUPPORT)
     # Put the real game binary in /usr/share so we can have a wrapper in /usr/bin
     IF(TARGET client)
@@ -791,10 +818,15 @@ IF(CONFIG_LINUX_PACKAGING_SUPPORT)
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
         COMPONENT shareware)
 
-    IF(CONFIG_VKPT_UNIVERSAL_SCALERS)
+    IF(TARGET usvk_setup)
         INSTALL(DIRECTORY
             "${CMAKE_BINARY_DIR}/extern/UniversalScalers-Vulkan/dlssnr_shaders/"
             DESTINATION share/quake2rtx/baseq2/dlss_nr_shaders
+            COMPONENT shareware)
+        INSTALL(DIRECTORY
+            "${SETUP_DIR}/"
+            DESTINATION share/quake2rtx/baseq2/tools/universal-scalers
+            USE_SOURCE_PERMISSIONS
             COMPONENT shareware)
     ENDIF()
 ENDIF()
