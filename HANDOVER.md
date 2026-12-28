@@ -76,6 +76,21 @@ Run on RDNA3, RDNA4 and Vega only; see below for other cards. Do not test on the
 Live runs used Vulkan validation. The remaining messages come from gamescope's WSI layer
 (01387, 02839) and the known FSR 4 FP8 SPIR-V ones.
 
+A user ran library a05286b on an RTX 5090 (Windows 11, driver 617.42; library issue 4). Fixed from that in library
+0f6cd67, tested here on the R9700 and 780M but not yet again on the RTX 5090:
+
+- FSR 4's FP8 shaders and frame generation crashed or gave errors: they need 16x16x16 matrices, NVIDIA has 16x16x32.
+  They are now for AMD only, and Auto takes `412_i8`.
+- FSR 3 frame generation repeated its first frames: no barrier between passes sharing a storage image.
+- FSR 1 was black in one test: its sharpening constant was never set. On AMD the sharpening slider did nothing.
+- `usvk-setup fetch dlss dlssg` failed on Windows with a file in use. CI now builds and tests with MinGW, and the
+  fetch passed there once.
+
+Cause still unknown: DLSS 4.5 (M and L) gives a damaged picture there (23.81 and 21.56 dB, 30.32 and 30.24 here); Auto
+uses K, which is fine. FSR 4 `412_lite_i8` and `412_i8_2` lose 1 to 2 dB. Ruled out for DLSS 4.5 by changing the shaders
+here: FP16 rounding and denormals, undefined values, NaN in min and max, missing image barriers. Next step: have that
+card save each stage's result and compare it with ours.
+
 No NVIDIA or Intel card is here. Checked without them on 2026-12-27, with private Mesa builds in
 `~/usvk-build/mesa`. The first three pretend to be a card: the real compiler runs, the shaders do not, so
 this shows that they build, not that the picture is right.
