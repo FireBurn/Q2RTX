@@ -181,7 +181,6 @@ VkptInit_t vkpt_initialization[] = {
 	{ "upscaler", vkpt_upscaler_initialize,            vkpt_upscaler_destroy,                VKPT_INIT_DEFAULT,            0 },
 	{ "upscaler|",vkpt_upscaler_create_pipelines,      vkpt_upscaler_destroy_pipelines,      VKPT_INIT_SWAPCHAIN_RECREATE
 	                                                                                         | VKPT_INIT_RELOAD_SHADER,      0 },
-	{ "dlss_nr",  vkpt_dlss_nr_initialize,             vkpt_dlss_nr_destroy,                 VKPT_INIT_SWAPCHAIN_RECREATE, 0 },
 
 	{ "physicalSky", vkpt_physical_sky_initialize,         vkpt_physical_sky_destroy,            VKPT_INIT_DEFAULT,        0 },
 	{ "physicalSky|", vkpt_physical_sky_create_pipelines,  vkpt_physical_sky_destroy_pipelines,  VKPT_INIT_RELOAD_SHADER,  0 },
@@ -251,10 +250,10 @@ static VkExtent2D get_render_extent(void)
 	}
 
 	int scale = vkpt_upscaler_requested_render_scale();
-	/* DLSS 5 runs at a fixed display-sized extent after TAAU, so DRS may only
+	/* One that runs after tone mapping has a fixed display-sized extent after TAAU, so DRS may only
 	 * vary the traced resolution below it. */
 	const bool fsr_dynamic_resolution =
-		(vkpt_upscaler_is_requested() || vkpt_dlss_nr_is_requested()) && scale == 0;
+		vkpt_upscaler_is_requested() && scale == 0;
 	/* Fixed-ratio FSR models own their exact scale. The explicit FSR4 DRS model
 	 * returns zero here, deliberately restoring the existing bounded profiler
 	 * controller instead of using a static graph at an arbitrary ratio. */
@@ -289,7 +288,7 @@ static VkExtent2D get_render_extent(void)
 static VkExtent2D get_screen_image_extent(void)
 {
 	VkExtent2D result;
-	if (vkpt_upscaler_is_requested() || vkpt_dlss_nr_is_requested())
+	if (vkpt_upscaler_is_requested())
 	{
 		/* Fixed-model providers always reconstruct to the display extent.  Ignore
 		 * legacy DRS allocation ranges while one is requested. */
@@ -3039,7 +3038,7 @@ evaluate_taa_settings(const reference_mode_t* ref_mode)
 	int flt_taa = cvar_flt_taa->integer;
 	// FSR RCAS needs upscaled input; if EASU was disabled, force to TAAU
 	bool force_upscaling = vkpt_upscaler_is_enabled() && vkpt_upscaler_needs_upscale();
-	if(force_upscaling || vkpt_dlss_nr_is_requested())
+	if(force_upscaling || vkpt_upscaler_is_after_tone_mapping())
 	{
 		flt_taa = AA_MODE_UPSCALE;
 	}
@@ -3785,7 +3784,7 @@ R_RenderFrame_RTX(refdef_t *fd)
 		}
 		END_PERF_MARKER(post_cmd_buf, PROFILER_TONE_MAPPING);
 
-		vkpt_dlss_nr_record_cmd_buffer(post_cmd_buf);
+		vkpt_upscaler_do_after_tone_mapping(post_cmd_buf);
 
 		if (qvk.framegen_present_active) {
 			bool generated_frame_safe = false;
@@ -4101,7 +4100,7 @@ R_BeginFrame_RTX(void)
 
 	drs_process();
 	const bool drs_capped_at_native =
-		(vkpt_upscaler_is_requested() || vkpt_dlss_nr_is_requested()) &&
+		vkpt_upscaler_is_requested() &&
 		vkpt_upscaler_requested_render_scale() == 0;
 	if (drs_capped_at_native) {
 		/* Keep the profiler/controller state and feedback scale consistent with
@@ -4810,22 +4809,7 @@ R_Init_RTX(bool total)
 	cvar_flt_temporal_lf->changed = temporal_cvar_changed;
 	cvar_flt_temporal_spec->changed = temporal_cvar_changed;
 	cvar_flt_enable->changed = temporal_cvar_changed;
-	if (cvar_flt_upscaler)
-		cvar_flt_upscaler->changed = temporal_cvar_changed;
-	if (cvar_flt_upscaler_quality)
-		cvar_flt_upscaler_quality->changed = temporal_cvar_changed;
-	if (cvar_flt_upscaler_sharpness)
-		cvar_flt_upscaler_sharpness->changed = temporal_cvar_changed;
-	if (cvar_flt_upscaler_reactive_mask)
-		cvar_flt_upscaler_reactive_mask->changed = temporal_cvar_changed;
-	if (cvar_flt_frame_generation)
-		cvar_flt_frame_generation->changed = temporal_cvar_changed;
-	if (cvar_flt_frame_generation_backend)
-		cvar_flt_frame_generation_backend->changed = temporal_cvar_changed;
-	if (cvar_flt_frame_generation_multiplier)
-		cvar_flt_frame_generation_multiplier->changed = temporal_cvar_changed;
-	if (cvar_flt_frame_generation_min_rendered_fps)
-		cvar_flt_frame_generation_min_rendered_fps->changed = temporal_cvar_changed;
+	vkpt_upscaler_on_change(temporal_cvar_changed);
 
 	cvar_pt_dof->changed = accumulation_cvar_changed;
 	cvar_pt_aperture->changed = accumulation_cvar_changed;

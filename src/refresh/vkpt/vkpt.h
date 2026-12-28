@@ -856,15 +856,8 @@ void vkpt_drs_get_diagnostics(VkptDrsDiagnostics *diagnostics);
 extern cvar_t *cvar_drs_enable;
 
 extern cvar_t *cvar_flt_upscaler;
-extern cvar_t *cvar_flt_upscaler_quality;
-extern cvar_t *cvar_flt_upscaler_sharpness;
-extern cvar_t *cvar_flt_upscaler_reactive_mask;
 extern cvar_t *cvar_flt_upscaler_active;
 extern cvar_t *cvar_flt_upscaler_reason;
-extern cvar_t *cvar_flt_frame_generation;
-extern cvar_t *cvar_flt_frame_generation_backend;
-extern cvar_t *cvar_flt_frame_generation_multiplier;
-extern cvar_t *cvar_flt_frame_generation_min_rendered_fps;
 extern cvar_t *cvar_flt_frame_generation_active;
 extern cvar_t *cvar_flt_frame_generation_reason;
 extern cvar_t *cvar_flt_frame_generation_rendered_fps;
@@ -873,12 +866,17 @@ extern cvar_t *cvar_flt_frame_generation_generated_fps;
  * 2 its TAA display-linear source, without altering presenter history. */
 extern cvar_t *cvar_flt_frame_generation_debug_capture;
 extern cvar_t *cvar_flt_temporal_debug_view;
+void vkpt_upscaler_on_change(xchanged_t changed);
 void vkpt_upscaler_request_reset(void);
 VkResult vkpt_upscaler_initialize(void);
 VkResult vkpt_upscaler_destroy(void);
 VkResult vkpt_upscaler_create_pipelines(void);
 VkResult vkpt_upscaler_destroy_pipelines(void);
+/* Whether one is selected, */
 bool vkpt_upscaler_is_requested(void);
+/* it runs on the tone-mapped picture, */
+bool vkpt_upscaler_is_after_tone_mapping(void);
+/* it takes the place of TAA in this frame. */
 bool vkpt_upscaler_is_enabled(void);
 bool vkpt_upscaler_uses_unified_drs(void);
 /* Resolve a debug view backed by an active upscaler. FSR4's private history
@@ -892,13 +890,11 @@ bool vkpt_upscaler_needs_upscale(void);
 uint32_t vkpt_upscaler_jitter_phase_count(void);
 void vkpt_upscaler_update_ubo(QVKUniformBuffer_t *ubo);
 VkResult vkpt_upscaler_do(VkCommandBuffer cmd_buf);
+void vkpt_upscaler_do_after_tone_mapping(VkCommandBuffer cmd_buf);
 VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp);
 /* Called after Q2RTX's per-slot submission fence signals.  It releases FSR4
  * provider storage and, when built, FSR3 frame-generation imports. */
 void vkpt_upscaler_retire(uint32_t frame_slot);
-/* Folder of converted files that games share, or NULL. */
-const char *vkpt_upscaler_shared_folder(const char *name);
-bool vkpt_upscaler_is_fetching(void);
 /* Frame generation (FSR3 analytical, FSR4 ML or DLSS) is recorded after tone mapping.
  * The presenter owns acquire/submit/present; these functions only record compute work. */
 uint32_t vkpt_upscaler_frame_generation_multiplier(void);
@@ -938,12 +934,6 @@ VkResult vkpt_tone_mapping_destroy_pipelines(void);
 VkResult vkpt_tone_mapping_record_cmd_buffer(VkCommandBuffer cmd_buf, float frame_time);
 void vkpt_tone_mapping_request_reset(void);
 void vkpt_tone_mapping_draw_debug(void);
-
-VkResult vkpt_dlss_nr_initialize(void);
-VkResult vkpt_dlss_nr_destroy(void);
-bool vkpt_dlss_nr_is_requested(void);
-void vkpt_dlss_nr_files_changed(void);
-void vkpt_dlss_nr_record_cmd_buffer(VkCommandBuffer cmd_buf);
 
 VkResult vkpt_shadow_map_initialize(void);
 VkResult vkpt_shadow_map_destroy(void);

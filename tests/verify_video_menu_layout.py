@@ -103,7 +103,7 @@ def verify(menu_path: Path) -> None:
     if temporal.count("scaler_settings") != 1:
         raise ValueError("model selector and options must come from the shared catalog")
     if any("flt_fsr" in line or "flt_upscaler_quality" in line or
-           "flt_frame_generation" in line or "flt_dlss_nr" in line or
+           "flt_frame_generation" in line or "flt_dlss" in line or
            '"temporal upscaler"' in line for line in temporal):
         raise ValueError("model options must not be duplicated in the menu script")
 

@@ -19,6 +19,8 @@ if(IS_64_BIT AND CONFIG_VKPT_RENDERER AND CONFIG_VKPT_UNIVERSAL_SCALERS)
             set(USVK_GLSLANG "$<TARGET_FILE:glslang-standalone>" CACHE STRING "" FORCE)
         endif()
     endif()
+    # Beside usvk-setup, so that every package has them.
+    set(USVK_DLSS_NR_SHADER_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/baseq2/tools/universal-scalers/dlssnr_shaders")
     add_subdirectory(UniversalScalers-Vulkan)
 endif()
 

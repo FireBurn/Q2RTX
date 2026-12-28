@@ -35,6 +35,7 @@ Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 - [x] Do it all in C++, in a folder that games share, with old versions cleaned up.
 - [x] Let a newer library replace the one in the game.
 - [ ] Try the first-start fetch on Windows.
+- [x] Offer DLSS 5's small network in the menu.
 - [ ] Test on an NVIDIA and an Intel card.
 - [ ] Report the `brw_nir_opt_systolic_vectorize` crash to Mesa.
 

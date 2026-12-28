@@ -46,8 +46,18 @@ Run on RDNA3, RDNA4 and Vega only; see below for other cards. Do not test on the
   310.9.16. If that release goes away, `Source sources[]` in `tools/setup/main.cpp` needs another. Both models equal the
   Python converter's byte for byte.
 - While files are on their way the menu counts them as here. Before, opening the menu during the first download set the
-  scaler to Off. Checked live on the R9700 with empty folders: DLSS 5 and DLSS 4 with DLSS frame generation
+  scaler to Off. Checked live on the R9700 with empty folders: DLSS 5 full and small and DLSS 4 with DLSS frame generation
   start by themselves when their files are ready; without a network the game goes on and tries again at the next start.
+- Q2RTX names no scaler. The list, the options, what each scaler needs and why one cannot run all come from
+  UniversalScalers-Vulkan (`UsVkSettings`), so a new scaler there appears in the menu by itself. Each option is a cvar:
+  `flt_<option key>`, apart from the few engine names in `inc/refresh/scaler_cvars.h`. `flt_dlss_nr*` became
+  `flt_dlss5_model`, `flt_dlss5_scale`, `flt_dlss5_tier` and so on. `src/refresh/vkpt/dlss_nr.c` is gone: DLSS 5 goes
+  through `upscaler.c` like the others, after tone mapping. Checked live with validation on the R9700: all 11 scalers,
+  frame generation 3x with every method, HDR, changing scaler while playing, dynamic resolution and the menus. DLSS 5
+  also on the 780M.
+- Small DLSS 5 (`flt_dlss5_model small_fp8`) needs FP8 matrices and DLL 310.9.16; without either the game uses Full.
+  Live on the R9700 with validation, whole frame, no frame generation: 4.0 ms small and 5.3 ms full at 720p, 7.1 and
+  9.6 ms at 1080p. The 780M falls back to Full.
 - DLSS 4 K froze the game for 70 s the first time, compiling NVIDIA's own layer shaders. The library's
   `layer_matrix.comp` replaces them: 1 s, same quality, faster. Cards without cooperative matrices start on small
   shaders after a few seconds and switch to the fast ones when those have compiled in the background. Quitting or changing

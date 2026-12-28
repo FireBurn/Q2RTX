@@ -738,193 +738,50 @@ This setting is used whenever the selected temporal upscaler is disabled or
 cannot run.
 
 #### `flt_upscaler`
-Selects the temporal reconstruction provider: 0 uses the Q2RTX `flt_taa`
-fallback, 1 selects the native Vulkan FSR 3.1.4 upscaler, 2 selects the
-experimental FSR4 source-v07 INT8/DOT4 upscaler, 3 selects the experimental
-public-SDK FSR3 3.1.5 Vulkan bridge, 4 selects Intel XeSS Super Resolution,
-5 selects NVIDIA DLSS / AMD d4r Super Resolution, and 6 selects Unified Super
-Resolution (automatic hardware vendor and tier detection). The default is 0.
+The scaler: `auto` picks the best one for the card and `off` (default) uses `flt_taa`. The others are those of the
+UniversalScalers-Vulkan library in use, such as `fsr4`, `xess`, `dlss`, `dlss5` or `nis`; the Video menu lists them all.
+If the chosen one cannot run, the game uses `flt_taa` and `flt_upscaler_reason` says why. FSR 4, XeSS and DLSS need
+files that the game downloads and converts by itself on the first start, unless `flt_fetch_models` is 0.
 
-FSR3 and FSR4 v07 both use the discrete `flt_fsr_quality` choice. FSR4 loads a
-separate coherent INT8 graph, initializer payload, and pass-0 weights for each
-ratio rather than running one trained model at arbitrary scale. Fixed models
-ignore the legacy resolution-scale controls; the explicit FSR4 DRS model is
-the exception and uses Q2RTX's bounded DRS controller. They require a
-supported single Vulkan GPU and perspective projection. If the selected
-provider cannot run, Q2RTX uses the `flt_taa` fallback instead.
+DLSS 5 redraws the finished picture, so `flt_taa` stays in use below it.
 
-This experimental source-v07 path is based on an older FSR4 model payload; it
-must not be described as FSR 4.1.1. AMD's current FSR 4.1.1 is a signed binary
-provider requiring Windows, DX12, and an RX 7000-series discrete GPU or newer.
-It cannot run in Q2RTX's native Vulkan renderer or on the RX 6800M/RDNA2. The
-implemented v07 static models cover the listed discrete quality ratios and
-expose a separate dynamic-resolution model.
+#### Options of the scalers
+Each option in the menu is a variable, and the menu keeps a separate value for every scaler. The common ones:
 
-Linux package launches keep a revisioned loose `q2rtx.menu` in the user
-`baseq2` directory so an old user-local `q2rtx_media.pkz` cannot hide new
-upscaler values. On the first upgrade that needs it, an existing loose menu is
-saved as `q2rtx.menu.pre-fsr-menu-update`; set `Q2RTX_SKIP_MENU_UPDATE=1` when
-launching to manage a custom menu manually.
+- `flt_upscaler_quality`: `native`, `quality`, `balanced`, `performance` (default), `ultra_performance` or `custom`.
+  With `custom` the resolution scale and `drs_enable` decide the render size.
+- `flt_upscaler_sharpness`: 0 (default) to 1.
+- `flt_upscaler_reactive_mask`: whether the scaler is told which pixels are transparent or animated. Default `on`.
 
-#### `flt_fsr_quality`
-
-Shared FSR3/FSR4 quality preset: 0 Native AA (100%), 1 Quality (67%),
-2 Balanced (59%), 3 Performance (50%, default), and 4 Ultra Performance (33%).
-For FSR4 v07 it selects the corresponding separately compiled INT8 model and
-matching initializer/weight data; changing it retires the old graph and resets
-temporal history. When `flt_fsr4_dynamic_resolution` is enabled, this fixed
-quality choice is replaced by the dedicated DRS model.
-
-#### `flt_fsr4_dynamic_resolution`
-
-Selects the experimental v07 FSR4 dynamic-resolution model. It hands render
-scale to Q2RTX's existing profiler-driven `drs_enable`, `drs_target`,
-`drs_minscale`, and `drs_maxscale` controller; with `drs_enable` off the DRS
-model still runs at the fixed `viewsize` scale. Its input scale is capped at
-100% even if legacy DRS/viewsize permits supersampling, because an upscaler
-cannot consume a render extent larger than its display output. The setting applies only to
-FSR4, replaces the fixed quality graph, retires the prior model safely, and
-resets temporal history when it changes. During normal adaptive render-size
-transitions, the dedicated DRS model preserves its display-sized recurrent
-history; camera cuts, settings, projection, display-size, and presentation
-gaps still reset it. Static FSR4 models are never dispatched at a DRS ratio.
-The read-only `fsr_diagnostics` command reports the controller's current and
-effective scale, target, and bounds whenever this model is selected. The DRS
-model is experimental and is not FSR 4.1.1. The command also retains the last
-temporal reset frame and reason bits after later history-valid frames, so a
-single-frame camera cut can be audited without racing a console command
-against the cut frame.
-
-#### `flt_fsr3_sharpening`
-
-FSR3 RCAS sharpening amount from 0 (disabled, default) through 1. This controls
-the RCAS pass integrated in the native FSR3 dispatch and is distinct from the
-deprecated `flt_fsr_sharpness` compatibility cvar. Changing it resets temporal
-history. It is independent from experimental FSR4 v07 sharpening.
-
-The native Vulkan FSR3 path always uses its internal automatic-exposure graph.
-This is deliberate: the current official AMD 3.1.5 fallback reports exposure
-as required when automatic exposure is disabled, while Q2RTX has no separate
-sampled 1x1 FSR3 exposure texture. Its pre-tone-map HDR input and
-`STORAGE_SCALE_HDR` pre-exposure remain part of the dispatch contract.
-
-#### `flt_fsr4_sharpening`
-
-Experimental FSR4 v07 RCAS amount from 0 (disabled, default) through 1. The
-RCAS dispatch runs after the selected model output and writes the normal
-display-resolution HDR post-processing input. This is a separate control from
-`flt_fsr3_sharpening`. Changing it resets temporal history.
-The legacy `flt_fsr_sharpness` cvar remains a no-op compatibility alias.
-
-#### `flt_fsr4_auto_exposure`
-
-Enables the experimental FSR4 v07 SPD auto-exposure pass. It computes current
-and previous exposure from the pre-tone-map linear HDR render input before the
-FSR model passes. The default is 0, which uses the deterministic explicit
-identity exposure of 1.0. Changing the setting resets temporal history; turning
-it off also restores that identity exposure rather than reusing an old SPD
-value. This is independent from FSR4's dynamic-resolution-model selection.
+The rest are named `flt_` and the key of the option in the library, for example `flt_fsr4_variant`,
+`flt_dlss_preset`, `flt_dlss_backend`, `flt_xess_variant`, `flt_dlss5_model` and `flt_dlss5_intensity`. The default is
+`auto` where there is one. `cvarlist flt_*` shows them all.
 
 #### `flt_frame_generation`
-
-Enables the experimental analytical FSR3 Optical Flow and Frame Interpolation
-path. It requires the native FSR3 3.1.4 upscaler, experimental public-SDK
-FSR3 3.1.5, or source-v07 FSR4 super resolution; a single GPU, rectilinear projection,
-display-resolution `TAA_OUTPUT`, valid device depth/motion inputs, and a
-swapchain with at least `minImageCount + 2` images (five on the tested RX
-6800M/RADV surface). Q2RTX acquires two images, presents
-the generated HUDless scene with UI composited afterward, then presents the
-real frame with the same UI.
-
-Generated and real commands use separate final-blit descriptors and one shared
-UI upload, then run in that order on Q2RTX's graphics/present queue. The normal
-real-frame fence retires both; there is no CPU replay wait. The second acquire
-waits for the image reserved by the `minImageCount + 2` contract rather than
-dropping generation on a zero-timeout probe.
-
-While frame generation is requested, Q2RTX recreates the swapchain with Vulkan
-FIFO presentation even when `vid_vsync` is off. This intentionally favors
-displaying every generated→real pair in order: Mailbox may replace a generated
-image and Immediate may tear it. The active diagnostic says `FIFO pacing` when
-that contract is in use. This is a correctness-first policy, not yet a
-low-latency/VRR timing implementation. If interpolation rejects the temporal
-frame, both presentation paths safely use the real scene instead.
-The same real-image fallback is used for one paired slot immediately after a
-temporal reset (for example a camera cut): that dispatch initializes optical
-flow history but has no preceding image from which to synthesize a valid
-intermediate frame. Generation resumes on the next history-valid frame.
-Changing between ordinary and generated presentation pauses the graphics queue
-once to let WSI consume the old mode's binary present wait. This happens only
-on transitions such as opening/closing a menu, rate-gate fallback/recovery, or
-toggling frame generation—not during steady gameplay.
-
-Losing window focus (including an alt-tab or virtual-desktop switch) also
-suspends paired presentation and uses the ordinary single-image path. Q2RTX
-resets the temporal and FI/OF histories on both focus edges; when focus returns,
-the first eligible pair presents the real scene to seed fresh history before
-interpolation resumes. The read-only reason reports `suspended: window inactive`
-while this safeguard is in effect.
+Shows generated frames between the rendered ones. Default `off`. It works with any scaler, on a single GPU with a normal
+perspective view. Frames are shown in order (FIFO), even with `vid_vsync` off. It pauses in menus and when the window
+loses focus.
 
 #### `flt_frame_generation_backend`
+Which method generates the frames. `auto` (default) goes with the scaler: DLSS with `dlss` and `dlss5`, XeSS with
+`xess`, FSR 4 with `fsr4` on RDNA 4, and otherwise FSR 3.
 
-Selects the FI/OF scheduler while leaving the presentation policy and temporal
-input contract shared. `0` uses the longer-tested native Vulkan FSR3
-1.1.4 implementation. `1` (the default for fresh configs) selects the reusable
-public-SDK FSR3 3.1.6 Optical Flow and Frame Interpolation Vulkan profile. The
-latter imports Q2RTX's
-RGBA16F HUDless color/output, R32F device depth, and RGBA16F motion surface;
-only the normalized motion in RG is sampled, leaving the engine's BA metadata
-untouched. It selects sRGB in SDR and scRGB with Q2RTX HDR presentation; the
-public shader profile handles that at runtime. A validation-clean physical HDR
-surface smoke has passed; broader visual/lifecycle coverage remains
-experimental.
-`flt_frame_generation_reason` identifies the active scheduler.
+#### `flt_frame_generation_multiplier`
+How many frames are shown per rendered frame, from 2 (default) to 6.
 
 #### `flt_frame_generation_min_rendered_fps`
+Below this many rendered frames per second no frames are generated. Default 30; 0 turns the check off. It pauses after
+four slow frames and resumes after eight fast ones with some room to spare. On a 60 Hz display 2x renders 30 frames per
+second, right at the limit, so set this lower there.
 
-The minimum completed render rate required before the analytical presenter
-acquires its generated/real image pair. The default is 30 FPS as a conservative
-safety floor; 60 FPS is AMD's recommended target for analytical FSR3 frame
-generation. Set 0 to disable this guard while testing. The presenter pauses
-after four consecutive below-threshold completed frames and resumes after eight
-high-rate frames only after conservative headroom for both the requested floor
-and measured FI cost is available. This prevents the recovery estimator from
-visibly toggling generated/real presentation while it converges. Any pause
-resets FI/OF history before generation resumes.
-
-`flt_frame_generation_active` and `flt_frame_generation_reason` are read-only
-diagnostics. `active` becomes 1 only after an interpolated generated image and
-its following real image were both accepted by WSI. They distinguish that
-actual generated→real presentation sequence from explicit fallbacks such as
-insufficient swapchain images, unavailable FSR3 inputs, an interpolation-frame
-rejection, a rejected present, or a paused menu frame. Paused menus deliberately
-use the normal one-image presentation path, reset FI/OF history, and report
-zero generated cadence until gameplay resumes.
+#### `flt_upscaler_active`, `flt_upscaler_reason`, `flt_frame_generation_active`, `flt_frame_generation_reason`
+Read-only. What is running, or why it is not.
 
 #### `flt_frame_generation_rendered_fps`, `flt_frame_generation_generated_fps`
+Read-only. Frames per second, rendered and generated. Zero while no frames are generated.
 
-Read-only rolling presentation-cadence diagnostics for the analytical FSR3
-presenter. They update only after an interpolated generated image and its real
-image have both been accepted by the present path, so `generated_fps` is exactly twice
-`rendered_fps` for this one-generated-frame-per-real-frame mode. They reset to
-zero whenever frame generation is off or falls back. They are not game-tick
-rates, GPU timestamps, or a substitute for the remaining explicit pacing work.
-
-#### `flt_upscaler_active`, `flt_upscaler_reason`
-
-Read-only diagnostics published by the provider resolver. `flt_upscaler_active`
-is 0 for the Q2RTX fallback, 1 for native FSR3 3.1.4, 2 for experimental FSR4
-v07, 3 for experimental public-SDK FSR3 3.1.5, 4 for Intel XeSS, 5 for NVIDIA DLSS / AMD d4r,
-and 6 for Unified Super Resolution (Auto). `flt_upscaler_reason`
-states the selected active backend or the precise fallback reason, such as
-missing context, invalid extent, multiple GPUs, or a non-rectilinear
-projection. When the experimental FSR4 v07 graph is incomplete, it identifies
-the missing or invalid shader/model asset rather than claiming a generic
-context failure.
-
-The Video menu's **temporal diagnostics...** page displays this read-only
-status, together with the frame-generation reason and presentation cadence; it
-never treats these diagnostic cvars as editable settings.
+#### `flt_scaler_*`
+Read-only. What the renderer tells the menu about the scalers and options that work on this card.
 
 #### `flt_fsr4_official_provider_reason`, `flt_ray_regeneration_provider_reason`, `flt_ml_frame_generation_provider_reason`
 

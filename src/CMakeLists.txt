@@ -262,7 +262,6 @@ SET(SRC_VKPT
 	refresh/vkpt/draw.c
 	refresh/vkpt/fog.c
 	refresh/vkpt/cameras.c
-	refresh/vkpt/dlss_nr.c
 	refresh/vkpt/freecam.c
 	refresh/vkpt/upscaler.c
 	refresh/vkpt/main.c
@@ -819,10 +818,6 @@ IF(CONFIG_LINUX_PACKAGING_SUPPORT)
         COMPONENT shareware)
 
     IF(TARGET usvk_setup)
-        INSTALL(DIRECTORY
-            "${CMAKE_BINARY_DIR}/extern/UniversalScalers-Vulkan/dlssnr_shaders/"
-            DESTINATION share/quake2rtx/baseq2/dlss_nr_shaders
-            COMPONENT shareware)
         INSTALL(DIRECTORY
             "${SETUP_DIR}/"
             DESTINATION share/quake2rtx/baseq2/tools/universal-scalers

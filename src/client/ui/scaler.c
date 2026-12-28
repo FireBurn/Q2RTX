@@ -1,15 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Q2RTX bindings and widgets for the reusable UniversalScalers catalog.
+ * A menu of whatever scalers and options UniversalScalers-Vulkan has.
  */
 #include "ui.h"
 
 #if REF_VKPT && defined(VKPT_UNIVERSAL_SCALERS)
-#include "usvk_catalog.h"
+#include "refresh/scaler_cvars.h"
+
+#define MAX_SCALERS 32
 
 static cvar_t *model_cvar;
 static cvar_t *available_models;
-static cvar_t *unavailable_line_cvar;
-static cvar_t *settings[USVK_SCALER_COUNT][USVK_OPTION_COUNT];
+static cvar_t *missing_cvar;
+static cvar_t *settings[MAX_SCALERS][USVK_MAX_OPTIONS];
 
 enum {
     SCALER_ITEM_SELECTOR = -1,
@@ -17,221 +19,99 @@ enum {
     SCALER_ITEM_UNAVAILABLE = -3,
 };
 
-static int mask_popcount(uint32_t mask)
+static UsVkScalerId selected_model(void)
 {
-    int count = 0;
-    while (mask) {
-        count += (int)(mask & 1u);
-        mask >>= 1;
+    return usvkScalerGetIdByKey(model_cvar ? model_cvar->string : "");
+}
+
+static bool model_ready(UsVkScalerId model)
+{
+    return available_models && ((unsigned)available_models->integer & (1u << (unsigned)model)) != 0u;
+}
+
+static UsVkSettings menu_settings(void)
+{
+    UsVkSettings s;
+    usvkSettingsInit(&s, model_cvar ? model_cvar->string : "");
+    for (int i = 0; i < USVK_MAX_OPTIONS; ++i) {
+        if (settings[s.scaler][i])
+            usvkSettingsSet(&s, (UsVkScalerOptionId)i, settings[s.scaler][i]->string);
     }
-    return count;
+    return s;
 }
 
-static bool option_visible(menuCommon_t *item);
-
-static bool frame_gen_enabled(UsVkScalerId model)
+/* Greys a control with nothing to choose, and leaves a choice that does not work here. */
+static void sync_choices(menuSpinControl_t *s, uint32_t mask, bool has_auto)
 {
-    const cvar_t *fg = model < USVK_SCALER_COUNT ? settings[model][USVK_OPTION_FRAME_GEN] : NULL;
-    return fg && usvkScalerOptionKeyToValue(USVK_OPTION_FRAME_GEN, fg->string) != 0;
-}
-
-static void sync_spin_choice_mask(menuSpinControl_t *s, uint32_t mask,
-                                  const char *fallback_val, bool gray_single_concrete)
-{
-    if (!s || s->numItems <= 0)
+    if (!mask)
         return;
     s->enabledMask = mask;
-    if (mask != 0u) {
-        const uint32_t check_mask = gray_single_concrete ? (mask & ~1u) : mask;
-        if (mask_popcount(check_mask) <= 1)
-            s->generic.flags |= QMF_GRAYED;
-        else
-            s->generic.flags &= ~QMF_GRAYED;
-
-        int cur = -1;
-        if (s->cvar) {
-            for (int i = 0; i < s->numItems; ++i) {
-                if (s->itemvalues[i] && !Q_stricmp(s->itemvalues[i], s->cvar->string)) {
-                    cur = i;
-                    break;
-                }
-            }
-        }
-        if (cur < 0 || cur >= 32 || (mask & (1u << (unsigned)cur)) == 0u) {
-            int fallback_idx = 0;
-            if (fallback_val) {
-                for (int i = 0; i < s->numItems; ++i) {
-                    if (s->itemvalues[i] && !Q_stricmp(s->itemvalues[i], fallback_val) &&
-                        i < 32 && (mask & (1u << (unsigned)i)) != 0u) {
-                        fallback_idx = i;
-                        break;
-                    }
-                }
-            }
-            if (fallback_idx >= 32 || (mask & (1u << (unsigned)fallback_idx)) == 0u) {
-                for (int i = 0; i < s->numItems && i < 32; ++i) {
-                    if (mask & (1u << (unsigned)i)) {
-                        fallback_idx = i;
-                        break;
-                    }
-                }
-            }
-            if (fallback_idx >= 0 && fallback_idx < s->numItems) {
-                s->curvalue = fallback_idx;
-                if (s->cvar && s->itemvalues[fallback_idx] &&
-                    Q_stricmp(s->cvar->string, s->itemvalues[fallback_idx]) != 0)
-                    Cvar_SetByVar(s->cvar, s->itemvalues[fallback_idx], FROM_CODE);
-            }
-        } else {
-            s->curvalue = cur;
-        }
-    } else {
+    const uint32_t concrete = has_auto ? mask & ~1u : mask;
+    if (concrete & (concrete - 1u))
         s->generic.flags &= ~QMF_GRAYED;
+    else
+        s->generic.flags |= QMF_GRAYED;
+
+    int first = -1;
+    for (int i = 0; i < s->numItems && i < 32; ++i) {
+        if (!(mask & (1u << (unsigned)i)))
+            continue;
+        if (first < 0)
+            first = i;
+        if (!Q_stricmp(s->itemvalues[i], s->cvar->string)) {
+            s->curvalue = i;
+            return;
+        }
+    }
+    if (first >= 0) {
+        s->curvalue = first;
+        Cvar_SetByVar(s->cvar, s->itemvalues[first], FROM_CODE);
     }
 }
 
-static void sync_scaler_capability_ui(menuFrameWork_t *menu)
+static bool option_visible(menuCommon_t *item)
 {
-    if (!menu || !menu->nitems)
-        return;
+    const UsVkSettings s = menu_settings();
+    return item->id / (int)USVK_MAX_OPTIONS == (int)s.scaler && model_ready(s.scaler) &&
+        usvkSettingsShowOption(&s, (UsVkScalerOptionId)(item->id % (int)USVK_MAX_OPTIONS));
+}
 
-    const unsigned ready = available_models ? (unsigned)available_models->integer : 0u;
-    if (ready != 0u && menu->items[0]) {
-        menuSpinControl_t *selector = (menuSpinControl_t *)menu->items[0];
-        sync_spin_choice_mask(selector, (uint32_t)ready, "off", false);
-    }
-
+static void sync_availability(menuFrameWork_t *menu)
+{
+    sync_choices((menuSpinControl_t *)menu->items[0], (uint32_t)available_models->integer, false);
     for (int i = 0; i < menu->nitems; ++i) {
         menuCommon_t *item = menu->items[i];
-        if (!item || item->visible != option_visible || item->id < 0)
+        if (item->visible != option_visible || item->type != MTYPE_PAIRS || !option_visible(item))
             continue;
-        int opt = item->id % USVK_OPTION_COUNT;
-        const char *cvar_name = NULL;
-        if (opt == USVK_OPTION_FSR4_VARIANT)
-            cvar_name = "flt_scaler_fsr4_variants_available";
-        else if (opt == USVK_OPTION_XESS_VARIANT)
-            cvar_name = "flt_scaler_xess_variants_available";
-        else if (opt == USVK_OPTION_DLSS_BACKEND)
-            cvar_name = "flt_scaler_dlss_backends_available";
-        else if (opt == USVK_OPTION_FRAME_GEN_BACKEND)
-            cvar_name = "flt_scaler_fg_backends_available";
-        else if (opt == USVK_OPTION_DLSS5_TIER)
-            cvar_name = "flt_dlss_nr_tiers_available";
-        if (!cvar_name)
-            continue;
-        cvar_t *avail = Cvar_FindVar(cvar_name);
-        if (avail && avail->integer != 0)
-            sync_spin_choice_mask((menuSpinControl_t *)item, (uint32_t)avail->integer, "auto", true);
-    }
-
-    if (unavailable_line_cvar) {
-        const UsVkScalerId model = usvkScalerGetIdByKey(model_cvar ? model_cvar->string : "");
-        const char *text = "";
-        if (model == USVK_SCALER_FSR4) {
-            cvar_t *v = Cvar_FindVar("flt_scaler_fsr4_variants_missing");
-            if (v && v->string[0])
-                text = v->string;
-        } else if (model == USVK_SCALER_XESS) {
-            cvar_t *v = Cvar_FindVar("flt_scaler_xess_variants_missing");
-            if (v && v->string[0])
-                text = v->string;
-        } else if (model == USVK_SCALER_DLSS) {
-            cvar_t *v = Cvar_FindVar("flt_scaler_dlss_backends_missing");
-            if (v && v->string[0])
-                text = v->string;
-        } else if (model == USVK_SCALER_DLSS5) {
-            cvar_t *v = Cvar_FindVar("flt_dlss_nr_unavailable_summary");
-            if (v && v->string[0])
-                text = v->string;
-        }
-        if (frame_gen_enabled(model)) {
-            static char combined[512];
-            cvar_t *v = Cvar_FindVar("flt_scaler_fg_backends_missing");
-            if (v && v->string[0]) {
-                Q_snprintf(combined, sizeof(combined), "%s%sframe gen: %s",
-                           text, text[0] ? "; " : "", v->string);
-                text = combined;
-            }
-        }
-        if (!text[0]) {
-            cvar_t *v = Cvar_FindVar("flt_scaler_unavailable_summary");
-            if (v && v->string[0])
-                text = v->string;
-        }
-        if (strcmp(unavailable_line_cvar->string, text) != 0)
-            Cvar_SetByVar(unavailable_line_cvar, text, FROM_CODE);
+        const UsVkScalerOptionId option = (UsVkScalerOptionId)(item->id % (int)USVK_MAX_OPTIONS);
+        const cvar_t *available = Cvar_FindVar(scaler_option_available_cvar(option));
+        const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(option);
+        if (available)
+            sync_choices((menuSpinControl_t *)item, (uint32_t)available->integer,
+                         o->type == USVK_OPTION_TYPE_ENUM && !Q_stricmp(o->choices[0].key, "auto") && !o->choices[0].value);
     }
 }
 
 static bool unavailable_visible(menuCommon_t *item)
 {
     (void)item;
-    return unavailable_line_cvar && unavailable_line_cvar->string[0] != '\0';
+    return missing_cvar->string[0] != '\0';
 }
 
 static void update_description(menuFrameWork_t *menu)
 {
     menuCommon_t *selector = menu->items[0];
-    UsVkScalerId model_id = usvkScalerGetIdByKey(model_cvar ? model_cvar->string : "");
-    const UsVkScalerDescriptor *model = usvkScalerGetDescriptor(model_id);
+    const UsVkScalerId model = selected_model();
+    const cvar_t *reason = Cvar_FindVar(scaler_reason_cvar(model));
     Z_Free(selector->status);
-    const char *description = model ? model->description : "Unknown model selection.";
-    if (model) {
-        cvar_t *reason = Cvar_FindVar(va("flt_scaler_%s_reason", model->key));
-        if (reason && reason->string[0])
-            description = reason->string;
-    }
-    selector->status = UI_CopyString(description);
+    selector->status = UI_CopyString(reason && reason->string[0]
+        ? reason->string : usvkScalerGetDescriptor(model)->description);
     if (selector->flags & QMF_HASFOCUS)
         menu->status = selector->status;
 }
 
-static float option_float_value(UsVkScalerOptionId option, const cvar_t *cvar)
-{
-    const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(option);
-    if (!o || !cvar)
-        return 0.0f;
-    if (o->type == USVK_OPTION_TYPE_ENUM || o->type == USVK_OPTION_TYPE_BOOL)
-        return (float)usvkScalerOptionKeyToValue(option, cvar->string);
-    return cvar->value;
-}
-
-static const char *binding(UsVkScalerOptionId option)
-{
-    switch (option) {
-    case USVK_OPTION_QUALITY:              return "flt_upscaler_quality";
-    case USVK_OPTION_SHARPNESS:            return "flt_upscaler_sharpness";
-    case USVK_OPTION_FSR4_VARIANT:         return "flt_fsr4_variant";
-    case USVK_OPTION_XESS_VARIANT:         return "flt_xess_variant";
-    case USVK_OPTION_DLSS_BACKEND:         return "flt_dlss_backend";
-    case USVK_OPTION_DLSS_PRESET:          return "flt_dlss_preset";
-    case USVK_OPTION_REACTIVE_MASK:        return "flt_upscaler_reactive_mask";
-    case USVK_OPTION_FRAME_GEN:            return "flt_frame_generation";
-    case USVK_OPTION_FRAME_GEN_BACKEND:    return "flt_frame_generation_backend";
-    case USVK_OPTION_FRAME_GEN_MULTIPLIER: return "flt_frame_generation_multiplier";
-    case USVK_OPTION_FRAME_GEN_MIN_FPS:    return "flt_frame_generation_min_rendered_fps";
-    case USVK_OPTION_DLSS5_SCALE:          return "flt_dlss_nr_scale";
-    case USVK_OPTION_DLSS5_INTENSITY:      return "flt_dlss_nr_intensity";
-    case USVK_OPTION_DLSS5_STYLE:          return "flt_dlss_nr_style";
-    case USVK_OPTION_DLSS5_TEMPORAL:       return "flt_dlss_nr_temporal";
-    case USVK_OPTION_DLSS5_TIER:           return "flt_dlss_nr_tier";
-    default:                               return NULL;
-    }
-}
-
-static bool option_writes_numeric_bool(UsVkScalerOptionId option)
-{
-    return option == USVK_OPTION_FRAME_GEN ||
-           option == USVK_OPTION_DLSS5_TEMPORAL;
-}
-
-static void add_catalog_option_widget(
-    menuFrameWork_t *menu,
-    const UsVkOptionDescriptor *o,
-    cvar_t *cvar,
-    int item_id,
-    bool (*visible_fn)(menuCommon_t *),
-    menuSound_t (*change_fn)(menuCommon_t *))
+static void add_option_widget(menuFrameWork_t *menu, UsVkScalerId model, const UsVkOptionDescriptor *o,
+                              cvar_t *cvar, menuSound_t (*change)(menuCommon_t *))
 {
     menuCommon_t *item;
     if (o->type == USVK_OPTION_TYPE_RANGE) {
@@ -253,49 +133,23 @@ static void add_catalog_option_widget(
         s->itemvalues = UI_Mallocz((o->choiceCount + 1) * sizeof(char *));
         for (size_t j = 0; j < o->choiceCount; ++j) {
             s->itemnames[j] = UI_CopyString(o->choices[j].label);
-            if (o->choices[j].key)
-                s->itemvalues[j] = UI_CopyString(o->choices[j].key);
-            else
-                s->itemvalues[j] = UI_CopyString(va("%d", o->choices[j].value));
+            s->itemvalues[j] = UI_CopyString(o->choices[j].key);
         }
     }
-    item->id = item_id;
+    item->id = (int)model * (int)USVK_MAX_OPTIONS + o->id;
     item->name = UI_CopyString(o->label);
     item->status = UI_CopyString(o->description);
-    item->visible = visible_fn;
-    item->change = change_fn;
+    item->visible = option_visible;
+    item->change = change;
     Menu_AddItem(menu, item);
-}
-
-static bool option_visible(menuCommon_t *item)
-{
-    if (item->id < 0)
-        return false;
-    UsVkScalerId model = (UsVkScalerId)(item->id / USVK_OPTION_COUNT);
-    UsVkScalerOptionId option = (UsVkScalerOptionId)(item->id % USVK_OPTION_COUNT);
-    (void)option_float_value;
-    if (usvkScalerGetIdByKey(model_cvar ? model_cvar->string : "") != model)
-        return false;
-    if (!usvkScalerOptionConfigurable(model, option,
-            available_models ? (unsigned)available_models->integer : 0u))
-        return false;
-    if (option == USVK_OPTION_FRAME_GEN_BACKEND ||
-        option == USVK_OPTION_FRAME_GEN_MULTIPLIER ||
-        option == USVK_OPTION_FRAME_GEN_MIN_FPS)
-        return frame_gen_enabled(model);
-    return true;
 }
 
 static bool controller_visible(menuCommon_t *item)
 {
     (void)item;
-    UsVkScalerId model = usvkScalerGetIdByKey(model_cvar ? model_cvar->string : "");
-    if (model == USVK_SCALER_OFF)
-        return false;
-    cvar_t *q = settings[model][USVK_OPTION_QUALITY];
-    return q && usvkQualityPresetFromKey(q->string) == USVK_QUALITY_CUSTOM &&
-        usvkScalerOptionConfigurable(model, USVK_OPTION_QUALITY,
-            available_models ? (unsigned)available_models->integer : 0u);
+    const UsVkSettings s = menu_settings();
+    return model_ready(s.scaler) && usvkSettingsShowOption(&s, USVK_OPTION_QUALITY) &&
+        s.values[USVK_OPTION_QUALITY] == (float)USVK_QUALITY_CUSTOM;
 }
 
 static menuSound_t open_controller(menuCommon_t *item)
@@ -305,76 +159,44 @@ static menuSound_t open_controller(menuCommon_t *item)
     return QMS_SILENT;
 }
 
-static void apply_settings(void)
+/* Between what the menu keeps for the scaler and what the renderer uses. */
+static void copy_settings(bool to_renderer)
 {
-    UsVkScalerId model = usvkScalerGetIdByKey(model_cvar ? model_cvar->string : "");
-    const char *canon = usvkScalerGetKey(model);
-    if (model_cvar && Q_stricmp(model_cvar->string, canon) != 0)
-        Cvar_SetByVar(model_cvar, canon, FROM_MENU);
-    if (!usvkScalerGetDescriptor(model))
-        return;
-
-    for (int i = 0; i < USVK_OPTION_COUNT; ++i) {
-        cvar_t *value = settings[model][i];
-        if (!value)
+    const UsVkScalerId model = selected_model();
+    if (Q_stricmp(model_cvar->string, usvkScalerGetKey(model)) != 0)
+        Cvar_SetByVar(model_cvar, usvkScalerGetKey(model), to_renderer ? FROM_MENU : FROM_CODE);
+    for (int i = 0; i < USVK_MAX_OPTIONS; ++i) {
+        cvar_t *kept = settings[model][i];
+        if (!kept)
             continue;
-        const UsVkScalerOptionId opt = (UsVkScalerOptionId)i;
-        const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(opt);
-        const char *target = binding(opt);
-        if (!o || !target)
+        const UsVkScalerOptionId option = (UsVkScalerOptionId)i;
+        char name[64], text[32];
+        scaler_option_cvar(option, name, text);
+        cvar_t *used = Cvar_FindVar(name);
+        if (!used)
             continue;
-        if (o->type == USVK_OPTION_TYPE_ENUM || o->type == USVK_OPTION_TYPE_BOOL) {
-            int resolved = usvkScalerOptionKeyToValue(opt, value->string);
-            if (!usvkScalerOptionValueValid(model, opt, (float)resolved))
-                resolved = (int)o->defaultValue;
-            const char *key = usvkScalerOptionValueToKey(opt, resolved);
-            const char *str = key ? key : "auto";
-            if (Q_stricmp(value->string, str) != 0)
-                Cvar_SetByVar(value, str, FROM_MENU);
-            Cvar_Set(target, option_writes_numeric_bool(opt) ? (resolved ? "1" : "0") : str);
-        } else {
-            if (!usvkScalerOptionValueValid(model, opt, value->value))
-                Cvar_SetValue(value, o->defaultValue, FROM_MENU);
-            Cvar_SetByVar(Cvar_WeakGet(target), value->string, FROM_MENU);
-        }
+        UsVkSettings s;
+        usvkSettingsInit(&s, NULL);
+        usvkSettingsSet(&s, option, to_renderer ? kept->string : used->string);
+        usvkSettingsGetText(&s, option, text, sizeof(text));
+        if (strcmp(kept->string, text) != 0)
+            Cvar_SetByVar(kept, text, to_renderer ? FROM_MENU : FROM_CODE);
+        if (to_renderer)
+            Cvar_SetByVar(used, text, FROM_MENU);
     }
-    Cvar_Set("flt_dlss_nr", (model == USVK_SCALER_DLSS5) ? "auto" : "off");
 }
 
 static void scaler_pop(menuFrameWork_t *menu)
 {
     Menu_Pop(menu);
-    apply_settings();
+    copy_settings(true);
     update_description(menu);
 }
 
 static bool scaler_push(menuFrameWork_t *menu)
 {
-    UsVkScalerId model = usvkScalerGetIdByKey(model_cvar ? model_cvar->string : "");
-    const char *canon_model = usvkScalerGetKey(model);
-    if (model_cvar && Q_stricmp(model_cvar->string, canon_model) != 0)
-        Cvar_SetByVar(model_cvar, canon_model, FROM_CODE);
-    if (usvkScalerGetDescriptor(model)) {
-        for (int i = 0; i < USVK_OPTION_COUNT; ++i) {
-            cvar_t *saved = settings[model][i];
-            if (!saved)
-                continue;
-            const UsVkScalerOptionId opt = (UsVkScalerOptionId)i;
-            const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(opt);
-            cvar_t *effective = Cvar_FindVar(binding(opt));
-            if (!o || !effective)
-                continue;
-            if (o->type == USVK_OPTION_TYPE_ENUM || o->type == USVK_OPTION_TYPE_BOOL) {
-                const char *key = usvkScalerOptionValueToKey(
-                    opt, usvkScalerOptionKeyToValue(opt, effective->string));
-                if (key)
-                    Cvar_SetByVar(saved, key, FROM_CODE);
-            } else if (usvkScalerOptionValueValid(model, opt, effective->value)) {
-                Cvar_SetByVar(saved, effective->string, FROM_CODE);
-            }
-        }
-    }
-    sync_scaler_capability_ui(menu);
+    copy_settings(false);
+    sync_availability(menu);
     update_description(menu);
     return Menu_Push(menu);
 }
@@ -382,14 +204,14 @@ static bool scaler_push(menuFrameWork_t *menu)
 static menuSound_t settings_changed(menuCommon_t *item)
 {
     scaler_pop(item->parent);
-    sync_scaler_capability_ui(item->parent);
+    sync_availability(item->parent);
     Menu_Init(item->parent);
     return QMS_SILENT;
 }
 
 static void scaler_draw(menuFrameWork_t *menu)
 {
-    sync_scaler_capability_ui(menu);
+    sync_availability(menu);
     for (int i = 0; i < menu->nitems; ++i) {
         menuCommon_t *item = menu->items[i];
         if (item->visible && item->visible(item) == !!(item->flags & QMF_HIDDEN)) {
@@ -407,54 +229,40 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
         Com_WPrintf("scaler_settings must be the first menu control\n");
         return;
     }
+    const int count = min((int)usvkScalerGetCount(), MAX_SCALERS);
     menuSpinControl_t *selector = UI_Mallocz(sizeof(*selector));
     model_cvar = Cvar_Get("flt_upscaler", "off", CVAR_ARCHIVE);
     available_models = Cvar_WeakGet("flt_scaler_available");
-    unavailable_line_cvar = Cvar_Get("ui_scaler_unavailable_line", "", CVAR_ROM | CVAR_NOARCHIVE);
+    missing_cvar = Cvar_Get("flt_scaler_missing", "", CVAR_ROM | CVAR_NOARCHIVE);
     selector->generic.id = SCALER_ITEM_SELECTOR;
     selector->generic.type = MTYPE_PAIRS;
     selector->generic.name = UI_CopyString("model");
-    selector->generic.status = UI_CopyString(
-        "Choose a super-resolution or neural model: AMD FSR 1, 3 or 4, Intel XeSS, NVIDIA DLSS 4 or 5, NVIDIA NIS, Qualcomm SGSR 1 or 2, or Arm ASR.");
+    selector->generic.status = UI_CopyString("Choose a super-resolution or neural model.");
     selector->generic.change = settings_changed;
     selector->cvar = model_cvar;
-    selector->numItems = USVK_SCALER_COUNT;
-    selector->itemnames = UI_Mallocz((USVK_SCALER_COUNT + 1) * sizeof(char *));
-    selector->itemvalues = UI_Mallocz((USVK_SCALER_COUNT + 1) * sizeof(char *));
-    for (int i = 0; i < USVK_SCALER_COUNT; ++i) {
+    selector->numItems = count;
+    selector->itemnames = UI_Mallocz(((size_t)count + 1) * sizeof(char *));
+    selector->itemvalues = UI_Mallocz(((size_t)count + 1) * sizeof(char *));
+    for (int i = 0; i < count; ++i) {
         const UsVkScalerDescriptor *m = usvkScalerGetDescriptor((UsVkScalerId)i);
-        selector->itemnames[i] = UI_CopyString(m ? m->label : "Off");
-        selector->itemvalues[i] = UI_CopyString(m ? m->key : "off");
+        selector->itemnames[i] = UI_CopyString(m->label);
+        selector->itemvalues[i] = UI_CopyString(m->key);
     }
     Menu_AddItem(menu, selector);
 
-    for (int model = 0; model < USVK_SCALER_COUNT; ++model) {
-        const UsVkScalerDescriptor *m = usvkScalerGetDescriptor((UsVkScalerId)model);
-        for (int row = 0; row < USVK_OPTION_COUNT; ++row) {
-            /* Catalogue ids are in the order they were added; the method belongs
-             * straight after the frame generation switch. */
-            const int i = row <= USVK_OPTION_FRAME_GEN ? row
-                : row == USVK_OPTION_FRAME_GEN + 1 ? USVK_OPTION_FRAME_GEN_BACKEND : row - 1;
-            const UsVkScalerOptionId opt = (UsVkScalerOptionId)i;
-            if (!usvkScalerHasOption((UsVkScalerId)model, opt))
+    for (int i = 0; i < count; ++i) {
+        const UsVkScalerId model = (UsVkScalerId)i;
+        int option;
+        for (uint32_t row = 0; (option = usvkScalerGetMenuOption(model, row)) >= 0; ++row) {
+            if (option >= (int)USVK_MAX_OPTIONS)
                 continue;
-            const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(opt);
-            char name[128], initial[32];
-            Q_snprintf(name, sizeof(name), "ui_scaler_%s_%s", m->key, o->key);
-            cvar_t *legacy = Cvar_FindVar(binding(opt));
-            if (o->type == USVK_OPTION_TYPE_ENUM || o->type == USVK_OPTION_TYPE_BOOL) {
-                const char *key = legacy
-                    ? usvkScalerOptionValueToKey(opt, usvkScalerOptionKeyToValue(opt, legacy->string))
-                    : usvkScalerOptionValueToKey(opt, (int)o->defaultValue);
-                Q_strlcpy(initial, key ? key : "auto", sizeof(initial));
-            } else if (legacy && usvkScalerOptionValueValid((UsVkScalerId)model, opt, legacy->value)) {
-                Q_strlcpy(initial, legacy->string, sizeof(initial));
-            } else {
-                Q_snprintf(initial, sizeof(initial), "%g", o->defaultValue);
-            }
-            settings[model][i] = Cvar_Get(name, initial, CVAR_ARCHIVE);
-            add_catalog_option_widget(menu, o, settings[model][i],
-                model * USVK_OPTION_COUNT + i, option_visible, settings_changed);
+            char name[64], value[32];
+            scaler_option_cvar((UsVkScalerOptionId)option, name, value);
+            const cvar_t *used = Cvar_FindVar(name);
+            settings[i][option] = Cvar_Get(scaler_menu_cvar(model, (UsVkScalerOptionId)option),
+                                           used ? used->string : value, CVAR_ARCHIVE);
+            add_option_widget(menu, model, usvkScalerOptionGetDescriptor((UsVkScalerOptionId)option),
+                              settings[i][option], settings_changed);
         }
     }
     menuAction_t *controller = UI_Mallocz(sizeof(*controller));
@@ -474,7 +282,7 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
     unavailable->generic.name = UI_CopyString("unavailable");
     unavailable->generic.status = UI_CopyString("Models or variants skipped because this GPU lacks required Vulkan features or model files.");
     unavailable->generic.visible = unavailable_visible;
-    unavailable->cvar = unavailable_line_cvar;
+    unavailable->cvar = missing_cvar;
     unavailable->maxChars = 52;
     Menu_AddItem(menu, unavailable);
 
