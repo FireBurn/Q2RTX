@@ -1075,7 +1075,7 @@ void R_ModeChanged_GL(int width, int height, int flags)
 void R_AddDecal_GL(decal_t *d) {}
 bool R_InterceptKey_GL(unsigned key, bool down) { return false; }
 
-void R_RegisterFunctionsGL()
+void R_RegisterFunctionsGL(void)
 {
 	R_Init = R_Init_GL;
 	R_Shutdown = R_Shutdown_GL;

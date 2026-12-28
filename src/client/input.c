@@ -956,7 +956,7 @@ static void CL_SendBatchedCmd(void)
 {
     int i, j, seq, bits q_unused;
     int numCmds, numDups;
-    int totalCmds, totalMsec;
+    int totalCmds q_unused, totalMsec q_unused;
     size_t cursize q_unused;
     usercmd_t *cmd, *oldcmd;
     client_history_t *history, *oldest;

@@ -471,6 +471,9 @@ static void window_event(SDL_WindowEvent *event)
     case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
         mode_changed();
         break;
+
+    default:
+        break;
     }
 }
 

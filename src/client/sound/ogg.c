@@ -41,7 +41,9 @@
 
 #if defined(__GNUC__)
 // Warnings produced by std_vorbis
+#ifndef __clang__
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 #pragma GCC diagnostic ignored "-Wunused-value"
 #endif
 

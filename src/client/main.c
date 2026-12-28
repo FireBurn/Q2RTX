@@ -1745,7 +1745,8 @@ void CL_LoadFilterList(string_entry_t **list, const char *name, const char *comm
 {
     string_entry_t *entry, *next;
     char *raw, *data, *p;
-    int len, count, line;
+    int len, line;
+    int count q_unused;
 
     // free previous entries
     for (entry = *list; entry; entry = next) {

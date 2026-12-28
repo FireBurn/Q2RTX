@@ -316,7 +316,7 @@ static VkExtent2D get_screen_image_extent(void)
 	return result;
 }
 
-void vkpt_reset_accumulation()
+void vkpt_reset_accumulation(void)
 {
 	num_accumulated_frames = 0;
 }
@@ -1934,7 +1934,7 @@ create_shader_module_from_file(const char *name, const char *enum_name, bool is_
 }
 
 VkResult
-vkpt_load_shader_modules()
+vkpt_load_shader_modules(void)
 {
 	VkResult ret = VK_SUCCESS;
 #define SHADER_MODULE_DO(a) do { \
@@ -1961,7 +1961,7 @@ vkpt_load_shader_modules()
 }
 
 VkResult
-vkpt_destroy_shader_modules()
+vkpt_destroy_shader_modules(void)
 {
 	for (int i = 0; i < NUM_QVK_SHADER_MODULES; i++)
 	{
@@ -2858,7 +2858,7 @@ copy_to_dump_texture(VkCommandBuffer cmd_buf, int src_image_index)
 }
 #endif
 
-VkDescriptorSet qvk_get_current_desc_set_textures()
+VkDescriptorSet qvk_get_current_desc_set_textures(void)
 {
 	return (qvk.frame_counter & 1) ? qvk.desc_set_textures_odd : qvk.desc_set_textures_even;
 }
@@ -5644,7 +5644,7 @@ static bool R_IsHDR_RTX(void)
 	return qvk.surf_is_hdr;
 }
 
-void R_RegisterFunctionsRTX()
+void R_RegisterFunctionsRTX(void)
 {
 	R_Init = R_Init_RTX;
 	R_Shutdown = R_Shutdown_RTX;

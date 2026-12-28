@@ -296,7 +296,7 @@ create_render_pass(void)
 }
 
 VkResult
-vkpt_draw_initialize()
+vkpt_draw_initialize(void)
 {
 	num_stretch_pics = 0;
 	LOG_FUNC();
@@ -507,7 +507,7 @@ vkpt_draw_initialize()
 }
 
 VkResult
-vkpt_draw_destroy()
+vkpt_draw_destroy(void)
 {
 	LOG_FUNC();
 	for(int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
@@ -525,7 +525,7 @@ vkpt_draw_destroy()
 }
 
 VkResult
-vkpt_draw_destroy_pipelines()
+vkpt_draw_destroy_pipelines(void)
 {
 	LOG_FUNC();
 	for(int i = 0; i < STRETCH_PIC_NUM_PIPELINES; i++) {
@@ -558,7 +558,7 @@ vkpt_draw_destroy_pipelines()
 }
 
 VkResult
-vkpt_draw_create_pipelines()
+vkpt_draw_create_pipelines(void)
 {
 	LOG_FUNC();
 
@@ -797,7 +797,7 @@ vkpt_draw_create_pipelines()
 }
 
 VkResult
-vkpt_draw_clear_stretch_pics()
+vkpt_draw_clear_stretch_pics(void)
 {
 	num_stretch_pics = 0;
 	stretch_pic_queue_uploaded = false;

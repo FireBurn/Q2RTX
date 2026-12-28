@@ -22,6 +22,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "common/net/net.h"
 #include "common/utils.h"
 
+#undef CHAR_WIDTH // C23 has one in limits.h
 #define CHAR_WIDTH  8
 #define CHAR_HEIGHT 8
 

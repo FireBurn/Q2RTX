@@ -26,7 +26,6 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include <assert.h>
 
 static cvar_t *vkpt_debug_linewidth;
-static cvar_t *vkpt_debug_distfrac;
 
 static vkpt_lazy_image_t lazy_image_debug_line;
 static VkRenderPass render_pass_debug_line;
@@ -177,7 +176,7 @@ VkResult vkpt_debugdraw_create(void)
 	LOG_FUNC();
 
 	vkpt_debug_linewidth = Cvar_Get("pt_debug_linewidth", "2", 0);
-	vkpt_debug_distfrac = Cvar_Get("pt_debug_distfrac", "0.004", 0);
+	Cvar_Get("pt_debug_distfrac", "0.004", 0);
 
 	if (!qvk.supports_debug_lines)
 		return VK_SUCCESS;

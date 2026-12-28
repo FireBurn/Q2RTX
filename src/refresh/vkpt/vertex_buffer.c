@@ -461,7 +461,7 @@ static int cluster_light_counts[MAX_MAP_CLUSTERS];
 static int light_list_tails[MAX_MAP_CLUSTERS];
 static int max_model_lights;
 
-void vkpt_light_buffer_reset_counts()
+void vkpt_light_buffer_reset_counts(void)
 {
 	max_model_lights = 0;
 }
@@ -932,7 +932,7 @@ void vkpt_vertex_buffer_invalidate_static_model_vbos(int material_index)
 }
 
 VkResult
-vkpt_vertex_buffer_upload_models()
+vkpt_vertex_buffer_upload_models(void)
 {
 	bool any_models_to_upload = false;
 
@@ -1226,7 +1226,7 @@ void vkpt_vertex_buffer_ensure_primbuf_size(uint32_t prim_count)
 }
 
 VkResult
-vkpt_vertex_buffer_create()
+vkpt_vertex_buffer_create(void)
 {
 	char primbuf_initial_value[16];
 	Q_snprintf(primbuf_initial_value, sizeof(primbuf_initial_value), "%d", PRIMBUF_SIZE_DEFAULT);
@@ -1460,7 +1460,7 @@ vkpt_readback(ReadbackBuffer* dst)
 }
 
 VkResult
-vkpt_vertex_buffer_destroy()
+vkpt_vertex_buffer_destroy(void)
 {
 	vkDestroyDescriptorPool(qvk.device, desc_pool_vertex_buffer, NULL);
 	vkDestroyDescriptorSetLayout(qvk.device, qvk.desc_set_layout_vertex_buffer, NULL);
@@ -1566,7 +1566,7 @@ VkResult vkpt_light_buffers_create(bsp_mesh_t *bsp_mesh)
 	return VK_SUCCESS;
 }
 
-VkResult vkpt_light_buffers_destroy()
+VkResult vkpt_light_buffers_destroy(void)
 {
 	for (int frame = 0; frame < NUM_LIGHT_STATS_BUFFERS; frame++)
 	{
@@ -1582,7 +1582,7 @@ VkResult vkpt_light_buffers_destroy()
 }
 
 VkResult
-vkpt_vertex_buffer_create_pipelines()
+vkpt_vertex_buffer_create_pipelines(void)
 {
 	assert(!pipeline_instance_geometry);
 	assert(!pipeline_animate_materials);
@@ -1624,7 +1624,7 @@ vkpt_vertex_buffer_create_pipelines()
 }
 
 VkResult
-vkpt_vertex_buffer_destroy_pipelines()
+vkpt_vertex_buffer_destroy_pipelines(void)
 {
 	assert(pipeline_instance_geometry);
 	assert(pipeline_animate_materials);

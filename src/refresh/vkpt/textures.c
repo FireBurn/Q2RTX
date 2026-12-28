@@ -94,7 +94,7 @@ extern cvar_t* cvar_pt_nearest;
 extern cvar_t* cvar_pt_bilerp_chars;
 extern cvar_t* cvar_pt_bilerp_pics;
 
-void vkpt_textures_prefetch()
+void vkpt_textures_prefetch(void)
 {
     char * buffer = NULL;
     char const * filename = "prefetch.txt";
@@ -119,7 +119,7 @@ void vkpt_textures_prefetch()
     FS_FreeFile(buffer);
 }
 
-void vkpt_invalidate_texture_descriptors()
+void vkpt_invalidate_texture_descriptors(void)
 {
 	for (int index = 0; index < MAX_FRAMES_IN_FLIGHT; index++)
 		descriptor_set_dirty_flags[index] = 1;
@@ -153,7 +153,7 @@ static void textures_destroy_unused_set(uint32_t set_index)
 	unused_resources->buffer_num = 0;
 }
 
-void vkpt_textures_destroy_unused()
+void vkpt_textures_destroy_unused(void)
 {
 	textures_destroy_unused_set((qvk.frame_counter) % DESTROY_LATENCY);
 }
@@ -1242,7 +1242,7 @@ static void normalize_destroy(void)
 }
 
 VkResult
-vkpt_textures_initialize()
+vkpt_textures_initialize(void)
 {
 	vkpt_invalidate_texture_descriptors();
 	memset(&texture_system, 0, sizeof(texture_system));
@@ -1498,7 +1498,7 @@ destroy_tex_images(void)
 }
 
 VkResult
-vkpt_textures_destroy()
+vkpt_textures_destroy(void)
 {
 	destroy_tex_images();
 	vkDestroyDescriptorSetLayout(qvk.device, qvk.desc_set_layout_textures, NULL);
@@ -1544,7 +1544,7 @@ static VkFormat get_image_format(image_t *q_img)
 }
 
 VkResult
-vkpt_textures_end_registration()
+vkpt_textures_end_registration(void)
 {
 	if(!image_loading_dirty_flag)
 		return VK_SUCCESS;
@@ -1912,7 +1912,7 @@ vkpt_textures_end_registration()
 	return VK_SUCCESS;
 }
 
-void vkpt_textures_update_descriptor_set()
+void vkpt_textures_update_descriptor_set(void)
 {
 	if (!descriptor_set_dirty_flags[qvk.current_frame_index])
 		return;
@@ -2161,7 +2161,7 @@ static VkResult create_image(const VkImageCreateInfo *image_create_info, VkImage
 }
 
 VkResult
-vkpt_create_images()
+vkpt_create_images(void)
 {
 	VkImageCreateInfo images_create_info[NUM_IMAGES] = {
 #define IMG_DO(_name, _binding, _vkformat, _glslformat, _w, _h) \
@@ -2495,7 +2495,7 @@ VkResult vkpt_prepare_lazy_image(vkpt_lazy_image_t *lazy_image, int w, int h, Vk
 #undef TEXTURE_WRITE_DESCRIPTOR_SET
 
 VkResult
-vkpt_destroy_images()
+vkpt_destroy_images(void)
 {
 	for(int i = 0; i < NUM_VKPT_IMAGES; i++) {
 		vkDestroyImageView(qvk.device, qvk.images_views[i], NULL);

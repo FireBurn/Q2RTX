@@ -990,7 +990,7 @@ static bool gtv_read_frame(mvd_t *mvd)
     }
 
     msglen = LittleShort(msglen);
-    if (msglen < 1 || msglen > MAX_MSGLEN) {
+    if (msglen < 1 || (int)msglen > MAX_MSGLEN) {
         MVD_Destroyf(mvd, "%s: invalid msglen", __func__);
     }
 
@@ -1306,7 +1306,7 @@ static bool parse_message(gtv_t *gtv, fifo_t *fifo)
         if (!msglen) {
             gtv_dropf(gtv, "End of MVD/GTV stream");
         }
-        if (msglen > MAX_MSGLEN) {
+        if ((int)msglen > MAX_MSGLEN) {
             gtv_destroyf(gtv, "Oversize message");
         }
         gtv->msglen = msglen;

@@ -351,12 +351,12 @@ done:
 	return retval;
 }
 
-VkDescriptorSetLayout* SkyGetDescriptorLayout()
+VkDescriptorSetLayout* SkyGetDescriptorLayout(void)
 {
 	return &uniform_precomputed_descriptor_layout;
 }
 
-VkDescriptorSet SkyGetDescriptorSet()
+VkDescriptorSet SkyGetDescriptorSet(void)
 {
 	return desc_set_precomputed_ubo;
 }
@@ -592,7 +592,7 @@ VkResult SkyLoadScatterParameters(SkyPreset preset)
 	return VK_SUCCESS;
 }
 
-VkResult SkyInitializeDataGPU()
+VkResult SkyInitializeDataGPU(void)
 {
 	LoadImageFromDDS("env/clouds.dds", BINDING_OFFSET_SKY_CLOUDS, &SkyClouds, "SkyClouds");
 
@@ -605,7 +605,7 @@ VkResult SkyInitializeDataGPU()
 	return VK_SUCCESS;
 }
 
-void SkyReleaseDataGPU()
+void SkyReleaseDataGPU(void)
 {
 	ReleaseInfo(&SkyTransmittance);
 	ReleaseInfo(&SkyInscatter);
@@ -970,13 +970,13 @@ void CreateShadowMap(struct Shadowmap* InOutShadowmap)
 
 // ----------------------------------------------------------------------------
 
-void InitializeShadowmapResources()
+void InitializeShadowmapResources(void)
 {
 	CreateShadowMap(&ShadowmapData);
 	ShadowmapGrid = FillVertexAndIndexBuffers("env/terrain_heightmap.dds", ShadowmapGridSize, ShadowmapWorldSize);
 }
 
-void ReleaseShadowmapResources()
+void ReleaseShadowmapResources(void)
 {
 	buffer_destroy(&ShadowmapGrid.Indexes);
 	buffer_destroy(&ShadowmapGrid.Vertexes);

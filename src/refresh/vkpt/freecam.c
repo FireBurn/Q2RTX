@@ -52,7 +52,7 @@ extern cvar_t *cvar_pt_focus;
 extern cvar_t *cvar_pt_freecam;
 
 
-void vkpt_freecam_reset()
+void vkpt_freecam_reset(void)
 {
 	if (!freecam_active)
 		return;

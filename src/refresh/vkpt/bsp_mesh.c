@@ -787,12 +787,6 @@ typedef struct {
 } poly_t;
 
 static inline float
-dot2(point2_t* a, point2_t* b)
-{
-	return a->x * b->x + a->y * b->y;
-}
-
-static inline float
 cross2(point2_t* a, point2_t* b)
 {
 	return a->x * b->y - a->y * b->x;

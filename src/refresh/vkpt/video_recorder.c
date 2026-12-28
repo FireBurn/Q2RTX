@@ -32,10 +32,7 @@ static PFN_vkGetVideoSessionMemoryRequirementsKHR pfn_vkGetVideoSessionMemoryReq
 static PFN_vkBindVideoSessionMemoryKHR pfn_vkBindVideoSessionMemoryKHR = NULL;
 static PFN_vkCreateVideoSessionParametersKHR pfn_vkCreateVideoSessionParametersKHR = NULL;
 static PFN_vkDestroyVideoSessionParametersKHR pfn_vkDestroyVideoSessionParametersKHR = NULL;
-static PFN_vkCmdBeginVideoCodingKHR pfn_vkCmdBeginVideoCodingKHR = NULL;
-static PFN_vkCmdEndVideoCodingKHR pfn_vkCmdEndVideoCodingKHR = NULL;
 static PFN_vkCmdControlVideoCodingKHR pfn_vkCmdControlVideoCodingKHR = NULL;
-static PFN_vkCmdEncodeVideoKHR pfn_vkCmdEncodeVideoKHR = NULL;
 
 typedef struct BitWriter {
     uint8_t buffer[4096];
@@ -269,10 +266,7 @@ void vkpt_video_recorder_query_capabilities(VkPhysicalDevice physicalDevice)
             pfn_vkBindVideoSessionMemoryKHR = (PFN_vkBindVideoSessionMemoryKHR)vkGetDeviceProcAddr(qvk.device, "vkBindVideoSessionMemoryKHR");
             pfn_vkCreateVideoSessionParametersKHR = (PFN_vkCreateVideoSessionParametersKHR)vkGetDeviceProcAddr(qvk.device, "vkCreateVideoSessionParametersKHR");
             pfn_vkDestroyVideoSessionParametersKHR = (PFN_vkDestroyVideoSessionParametersKHR)vkGetDeviceProcAddr(qvk.device, "vkDestroyVideoSessionParametersKHR");
-            pfn_vkCmdBeginVideoCodingKHR = (PFN_vkCmdBeginVideoCodingKHR)vkGetDeviceProcAddr(qvk.device, "vkCmdBeginVideoCodingKHR");
-            pfn_vkCmdEndVideoCodingKHR = (PFN_vkCmdEndVideoCodingKHR)vkGetDeviceProcAddr(qvk.device, "vkCmdEndVideoCodingKHR");
             pfn_vkCmdControlVideoCodingKHR = (PFN_vkCmdControlVideoCodingKHR)vkGetDeviceProcAddr(qvk.device, "vkCmdControlVideoCodingKHR");
-            pfn_vkCmdEncodeVideoKHR = (PFN_vkCmdEncodeVideoKHR)vkGetDeviceProcAddr(qvk.device, "vkCmdEncodeVideoKHR");
         }
         Com_Printf("Video Recorder: VK_KHR_video_encode_h264 supported (encode queue family %u, session PFNs %s).\n",
                    g_recorder.video_encode_queue_family_index,
