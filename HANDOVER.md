@@ -77,7 +77,7 @@ Live runs used Vulkan validation. The remaining messages come from gamescope's W
 (01387, 02839) and the known FSR 4 FP8 SPIR-V ones.
 
 A user ran library a05286b on an RTX 5090 (Windows 11, driver 617.42; library issue 4). Fixed from that in library
-0f6cd67, tested here on the R9700 and 780M but not yet again on the RTX 5090:
+0f6cd67 and confirmed by the same user on the RTX 5090 with 97069aa:
 
 - FSR 4's FP8 shaders and frame generation crashed or gave errors: they need 16x16x16 matrices, NVIDIA has 16x16x32.
   They are now for AMD only, and Auto takes `412_i8`.
@@ -89,7 +89,9 @@ A user ran library a05286b on an RTX 5090 (Windows 11, driver 617.42; library is
 Cause still unknown: DLSS 4.5 (M and L) gives a damaged picture there (23.81 and 21.56 dB, 30.32 and 30.24 here); Auto
 uses K, which is fine. FSR 4 `412_lite_i8` and `412_i8_2` lose 1 to 2 dB. Ruled out for DLSS 4.5 by changing the shaders
 here: FP16 rounding and denormals, undefined values, NaN in min and max, missing image barriers. Next step: the
-user was asked on the issue to run `usvk_upscale_quality ... --stages FILE` on both of their cards and `compare` the files.
+user ran `usvk_upscale_quality ... --stages FILE` on both of their cards, but the `compare` files did not get attached.
+They say that `412_lite_i8` goes from 0.047 to 0.526 at stage 7 of frame 0. That shader is exact integer maths with nothing
+undefined found in it, which points at NVIDIA's compiler. Asking for `412_fp8` by name crashed there too; now refused.
 
 No NVIDIA or Intel card is here. Checked without them on 2026-12-27, with private Mesa builds in
 `~/usvk-build/mesa`. The first three pretend to be a card: the real compiler runs, the shaders do not, so

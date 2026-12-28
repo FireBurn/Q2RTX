@@ -36,7 +36,7 @@ Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 - [x] Let a newer library replace the one in the game.
 - [ ] Try the first-start fetch on Windows.
 - [x] Offer DLSS 5's small network in the menu.
-- [-] Test on an NVIDIA card: a user ran the library on an RTX 5090. The fixes from it need another run there.
+- [-] Test on an NVIDIA card: a user ran the library on an RTX 5090 and confirmed the fixes. The game itself is untested there.
 - [ ] Find why DLSS 4.5 (M and L) is damaged on that card, and why FSR 4 `412_lite_i8` and `412_i8_2` lose quality.
 - [ ] Test on an Intel card.
 - [ ] Report the `brw_nir_opt_systolic_vectorize` crash to Mesa.
