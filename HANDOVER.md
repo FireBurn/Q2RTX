@@ -88,10 +88,15 @@ A user ran library a05286b on an RTX 5090 (Windows 11, driver 617.42; library is
 
 Cause still unknown: DLSS 4.5 (M and L) gives a damaged picture there (23.81 and 21.56 dB, 30.32 and 30.24 here); Auto
 uses K, which is fine. FSR 4 `412_lite_i8` and `412_i8_2` lose 1 to 2 dB. Ruled out for DLSS 4.5 by changing the shaders
-here: FP16 rounding and denormals, undefined values, NaN in min and max, missing image barriers. Next step: the
-user ran `usvk_upscale_quality ... --stages FILE` on both of their cards, but the `compare` files did not get attached.
-They say that `412_lite_i8` goes from 0.047 to 0.526 at stage 7 of frame 0. That shader is exact integer maths with nothing
-undefined found in it, which points at NVIDIA's compiler. Asking for `412_fp8` by name crashed there too; now refused.
+here: FP16 rounding and denormals, undefined values, NaN in min and max, missing image barriers. The user's
+`compare` tables came on 2026-12-29 (issue 4). DLSS 4.5's network is fine there: on frame 0 it differs from their Radeon
+as much as the R9700 differs from the 780M, up to stage 13. The fault starts in stage 14, the reconstruction shader made
+from NVIDIA's PTX (`reconstruct_far.spv` at this 2x scale; the near one is untested there): history is off by 0.18 (M) and 0.68 (L), 0.006 between the AMD cards. Later
+frames only inherit it. `412_lite_i8` jumps from 0.047 to 0.526 at stage 7 and `412_i8_2` from 0.059 to 0.557 at stage 14.
+Those shaders mix integer and float maths, and stages before them use the same instructions without harm. `412_i8`, which
+works, has 8-bit types where these pack bytes with shifts. Next step: get one frame of `--stages` files from the RTX 5090
+(about 10 MB zipped for all four), run the failing stage on its inputs here and see which values differ.
+Asking for `412_fp8` by name crashed there too; now refused.
 
 No NVIDIA or Intel card is here. Checked without them on 2026-12-27, with private Mesa builds in
 `~/usvk-build/mesa`. The first three pretend to be a card: the real compiler runs, the shaders do not, so
