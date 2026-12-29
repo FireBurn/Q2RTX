@@ -86,16 +86,21 @@ A user ran library a05286b on an RTX 5090 (Windows 11, driver 617.42; library is
 - `usvk-setup fetch dlss dlssg` failed on Windows with a file in use. CI now builds and tests with MinGW, and the
   fetch passed there once.
 
-Cause still unknown: DLSS 4.5 (M and L) gives a damaged picture there (23.81 and 21.56 dB, 30.32 and 30.24 here); Auto
-uses K, which is fine. FSR 4 `412_lite_i8` and `412_i8_2` lose 1 to 2 dB. Ruled out for DLSS 4.5 by changing the shaders
-here: FP16 rounding and denormals, undefined values, NaN in min and max, missing image barriers. The user's
-`compare` tables came on 2026-12-29 (issue 4). DLSS 4.5's network is fine there: on frame 0 it differs from their Radeon
-as much as the R9700 differs from the 780M, up to stage 13. The fault starts in stage 14, the reconstruction shader made
-from NVIDIA's PTX (`reconstruct_far.spv` at this 2x scale; the near one is untested there): history is off by 0.18 (M) and 0.68 (L), 0.006 between the AMD cards. Later
-frames only inherit it. `412_lite_i8` jumps from 0.047 to 0.526 at stage 7 and `412_i8_2` from 0.059 to 0.557 at stage 14.
-Those shaders mix integer and float maths, and stages before them use the same instructions without harm. `412_i8`, which
-works, has 8-bit types where these pack bytes with shifts. Next step: get one frame of `--stages` files from the RTX 5090
-(about 10 MB zipped for all four), run the failing stage on its inputs here and see which values differ.
+Two faults were left there: DLSS 4.5 (M and L) gave a damaged picture (23.81 and 21.56 dB, 30.32 and 30.24 here) and FSR 4
+`412_lite_i8` and `412_i8_2` lost 1 to 2 dB. The user's one-frame `--stages` files (2026-12-29) show NVIDIA's compiler
+gets two shaders wrong:
+
+- DLSS 4.5, reconstruction: every second row is wrong. Setting one value to 0, the sum of that row's weights, makes the
+  R9700 give the 5090's picture to within 0.006, which is also how far the R9700 and 780M are apart.
+- FSR 4, stage 7 of `412_lite_i8`: worked back from its output, an array of 8 numbers reads as 4 times the lane number,
+  an address, instead of what was stored. Everything before that stage matches bit for bit. The stages that fail are the
+  ones whose loops end at a number taken from the workgroup, so they cannot be unrolled. `412_i8_2` stage 14 has the
+  same loops; its output was not worked back.
+
+`src/usvk_nvidia.cpp` changes both shaders as they load, on NVIDIA only: the weights are added up in pairs of halves, as
+the shader does beside it without harm, and the workgroup's number becomes the constant 0 it always is. Both are checked
+on the R9700 and 780M (`usvk_upscale_quality --fixes 3`): FSR 4 is bit-identical, DLSS 4.5 has the same dB and a history
+within 0.007. NOT yet confirmed on an NVIDIA card. If they do not help, `--fixes 7` also turns the driver's optimizer off.
 Asking for `412_fp8` by name crashed there too; now refused.
 
 No NVIDIA or Intel card is here. Checked without them on 2026-12-27, with private Mesa builds in
