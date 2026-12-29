@@ -87,20 +87,21 @@ A user ran library a05286b on an RTX 5090 (Windows 11, driver 617.42; library is
   fetch passed there once.
 
 Two faults were left there: DLSS 4.5 (M and L) gave a damaged picture (23.81 and 21.56 dB, 30.32 and 30.24 here) and FSR 4
-`412_lite_i8` and `412_i8_2` lost 1 to 2 dB. The user's one-frame `--stages` files (2026-12-29) show NVIDIA's compiler
-gets two shaders wrong:
+`412_lite_i8` and `412_i8_2` lost 1 to 2 dB. The user's one-frame `--stages` files (2026-12-29) point at NVIDIA's compiler:
 
-- DLSS 4.5, reconstruction: every second row is wrong. Setting one value to 0, the sum of that row's weights, makes the
-  R9700 give the 5090's picture to within 0.006, which is also how far the R9700 and 780M are apart.
-- FSR 4, stage 7 of `412_lite_i8`: worked back from its output, an array of 8 numbers reads as 4 times the lane number,
-  an address, instead of what was stored. Everything before that stage matches bit for bit. The stages that fail are the
-  ones whose loops end at a number taken from the workgroup, so they cannot be unrolled. `412_i8_2` stage 14 has the
-  same loops; its output was not worked back.
+- DLSS 4.5, reconstruction: every second row is wrong. The shader puts the horizontal term of each weight into both halves
+  of a word, one per row, and the second copy is lost. Dropping it on the R9700 leaves 2.4% of M's odd-row pixels different
+  from the 5090's (57% otherwise) and 14% of L's (72%).
+- FSR 4, stage 7 of `412_lite_i8`: as if its outer loops ran once, leaving the rest of each array unset (it then reads as 4
+  times the lane number). Where that number is 0 this gives the 5090's output exactly. Why they stop is not known.
+  `412_i8_2` goes wrong at stage 14, which has the same loops; its output was not worked back.
 
-`src/usvk_nvidia.cpp` changes both shaders as they load, on NVIDIA only: the weights are added up in pairs of halves, as
-the shader does beside it without harm, and the workgroup's number becomes the constant 0 it always is. Both are checked
-on the R9700 and 780M (`usvk_upscale_quality --fixes 3`): FSR 4 is bit-identical, DLSS 4.5 has the same dB and a history
-within 0.007. NOT yet confirmed on an NVIDIA card. If they do not help, `--fixes 7` also turns the driver's optimizer off.
+`src/usvk_nvidia.cpp` changes shaders as they load, on NVIDIA only. The first try (library efe82bf) was tested on the 5090: it
+gave `412_i8_2` 25.36 dB instead of 24.73 (25.85 on the same user's Radeon) and nothing for the others. Its DLSS 4.5 part
+was aimed at the sum of the weights, which was a mistake: `compare` left out values that are not numbers, so a wrong guess
+looked like a match. `compare` now says how many it left out. The second try makes the pair directly, and has more settings
+for FSR 4 (`--fixes`, see `src/internal/usvk_nvidia.h`). All are bit-identical on the R9700 and 780M. NOT yet confirmed on
+NVIDIA.
 Asking for `412_fp8` by name crashed there too; now refused.
 
 No NVIDIA or Intel card is here. Checked without them on 2026-12-27, with private Mesa builds in
