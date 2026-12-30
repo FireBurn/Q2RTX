@@ -754,7 +754,7 @@ static void SCR_DrawFPS(void)
 	const cvar_t *rendered = Cvar_FindVar("flt_frame_generation_rendered_fps");
 	const cvar_t *shown = Cvar_FindVar("flt_frame_generation_generated_fps");
 	if (rendered && shown && rendered->value > 0.0f && shown->value > 0.0f)
-		Q_snprintf(buffer, MAX_QPATH, "%d FPS rendered, %d shown", fps,
+		Q_snprintf(buffer, MAX_QPATH, "%d FPS / %d FPS", fps,
 			fps * (int)(shown->value / rendered->value + 0.5f));
 
 	if (scr_fps->integer == 2 && cls.ref_type == REF_TYPE_VKPT)

@@ -482,8 +482,8 @@ Default value is 0.
 - 1 — draw the FPS counter
 - 2 — draw the FPS counter and resolution scale
 
-With frame generation on, it shows two numbers: the frames rendered and the
-frames shown, such as `30 FPS rendered, 60 shown`.
+With frame generation on, it shows two numbers, such as `30 FPS / 60 FPS`: the
+frames rendered, then the frames shown.
 
 #### `scr_lag_draw`
 

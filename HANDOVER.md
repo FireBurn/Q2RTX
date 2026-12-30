@@ -1,6 +1,6 @@
 # FidelityFX Vulkan handover
 
-Last updated: 2026-12-28, Europe/London.  Update this file at every meaningful
+Last updated: 2026-12-30, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
 
 ## Menu order and frame rates (2026-12-30)
