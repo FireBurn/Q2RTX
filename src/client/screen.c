@@ -749,10 +749,16 @@ static void SCR_DrawFPS(void)
 	int scale = CL_GetResolutionScale();
 
 	char buffer[MAX_QPATH];
+	Q_snprintf(buffer, MAX_QPATH, "%d FPS", fps);
+
+	const cvar_t *rendered = Cvar_FindVar("flt_frame_generation_rendered_fps");
+	const cvar_t *shown = Cvar_FindVar("flt_frame_generation_generated_fps");
+	if (rendered && shown && rendered->value > 0.0f && shown->value > 0.0f)
+		Q_snprintf(buffer, MAX_QPATH, "%d FPS rendered, %d shown", fps,
+			fps * (int)(shown->value / rendered->value + 0.5f));
+
 	if (scr_fps->integer == 2 && cls.ref_type == REF_TYPE_VKPT)
-		Q_snprintf(buffer, MAX_QPATH, "%d FPS at %3d%%", fps, scale);
-	else
-		Q_snprintf(buffer, MAX_QPATH, "%d FPS", fps);
+		Q_strlcat(buffer, va(" at %3d%%", scale), MAX_QPATH);
 
 	int x = scr.hud_width - 2;
 	int y = 1;

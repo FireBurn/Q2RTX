@@ -482,6 +482,9 @@ Default value is 0.
 - 1 — draw the FPS counter
 - 2 — draw the FPS counter and resolution scale
 
+With frame generation on, it shows two numbers: the frames rendered and the
+frames shown, such as `30 FPS rendered, 60 shown`.
+
 #### `scr_lag_draw`
 
 Toggles drawing of small (48x48 pixels) ping graph on the screen. Default
