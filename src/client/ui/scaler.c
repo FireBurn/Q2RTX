@@ -8,6 +8,7 @@
 
 #define MAX_SCALERS 32
 
+static UsVkScalerId menu_order[MAX_SCALERS];
 static cvar_t *model_cvar;
 static cvar_t *available_models;
 static cvar_t *missing_cvar;
@@ -78,7 +79,11 @@ static bool option_visible(menuCommon_t *item)
 
 static void sync_availability(menuFrameWork_t *menu)
 {
-    sync_choices((menuSpinControl_t *)menu->items[0], (uint32_t)available_models->integer, false);
+    menuSpinControl_t *selector = (menuSpinControl_t *)menu->items[0];
+    uint32_t ready = 0u;
+    for (int i = 0; i < selector->numItems; ++i)
+        ready |= model_ready(menu_order[i]) ? 1u << (unsigned)i : 0u;
+    sync_choices(selector, ready, false);
     for (int i = 0; i < menu->nitems; ++i) {
         menuCommon_t *item = menu->items[i];
         if (item->visible != option_visible || item->type != MTYPE_PAIRS || !option_visible(item))
@@ -229,7 +234,11 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
         Com_WPrintf("scaler_settings must be the first menu control\n");
         return;
     }
-    const int count = min((int)usvkScalerGetCount(), MAX_SCALERS);
+    int count = 0, id;
+    for (uint32_t row = 0; count < MAX_SCALERS && (id = usvkScalerGetMenuScaler(row)) >= 0; ++row) {
+        if (id < MAX_SCALERS)
+            menu_order[count++] = (UsVkScalerId)id;
+    }
     menuSpinControl_t *selector = UI_Mallocz(sizeof(*selector));
     model_cvar = Cvar_Get("flt_upscaler", "off", CVAR_ARCHIVE);
     available_models = Cvar_WeakGet("flt_scaler_available");
@@ -244,14 +253,14 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
     selector->itemnames = UI_Mallocz(((size_t)count + 1) * sizeof(char *));
     selector->itemvalues = UI_Mallocz(((size_t)count + 1) * sizeof(char *));
     for (int i = 0; i < count; ++i) {
-        const UsVkScalerDescriptor *m = usvkScalerGetDescriptor((UsVkScalerId)i);
+        const UsVkScalerDescriptor *m = usvkScalerGetDescriptor(menu_order[i]);
         selector->itemnames[i] = UI_CopyString(m->label);
         selector->itemvalues[i] = UI_CopyString(m->key);
     }
     Menu_AddItem(menu, selector);
 
     for (int i = 0; i < count; ++i) {
-        const UsVkScalerId model = (UsVkScalerId)i;
+        const UsVkScalerId model = menu_order[i];
         int option;
         for (uint32_t row = 0; (option = usvkScalerGetMenuOption(model, row)) >= 0; ++row) {
             if (option >= (int)USVK_MAX_OPTIONS)
@@ -259,10 +268,12 @@ void UI_AddScalerSettings(menuFrameWork_t *menu)
             char name[64], value[32];
             scaler_option_cvar((UsVkScalerOptionId)option, name, value);
             const cvar_t *used = Cvar_FindVar(name);
-            settings[i][option] = Cvar_Get(scaler_menu_cvar(model, (UsVkScalerOptionId)option),
-                                           used ? used->string : value, CVAR_ARCHIVE);
+            /* The frame generator starts as the one that matches, not as another scaler's choice. */
+            settings[model][option] = Cvar_Get(scaler_menu_cvar(model, (UsVkScalerOptionId)option),
+                                               used && option != USVK_OPTION_FRAME_GEN_BACKEND ? used->string : value,
+                                               CVAR_ARCHIVE);
             add_option_widget(menu, model, usvkScalerOptionGetDescriptor((UsVkScalerOptionId)option),
-                              settings[i][option], settings_changed);
+                              settings[model][option], settings_changed);
         }
     }
     menuAction_t *controller = UI_Mallocz(sizeof(*controller));

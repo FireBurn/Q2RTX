@@ -3,6 +3,18 @@
 Last updated: 2026-12-28, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
 
+## Menu order and frame rates (2026-12-30)
+
+- The model menu asks the library for its order (`usvkScalerGetMenuScaler`): Off, Auto, FSR 1, 3 and 4, XeSS, DLSS 4 and 5,
+  NIS, Arm ASR, SGSR 1 and 2. The IDs stay as they are.
+- Each scaler's frame generation method starts as Auto, which picks the matching one. It used to copy the last choice made
+  for another scaler. Methods saved before this are kept.
+- With frame generation on, `scr_fps` shows the frames rendered and the frames shown. With it on, presentation is FIFO, so a
+  60 Hz screen renders 30 at 2x, 20 at 3x and 15 at 4x.
+- Checked live on the 780M with validation (FSR 1 with FSR 3.1.6 at 2x and 4x, DLSS 4 with DLSS at 4x): only the known
+  gamescope messages.
+- The library's NVIDIA workarounds are on its `nvidia-fixes` branch only, waiting for a test on an RTX 5090.
+
 ## DLSS 4/4.5/5, new scalers and four frame generators (2026-12-28)
 
 Run on RDNA3, RDNA4 and Vega only; see below for other cards. Do not test on the RX 6800M: the laptop overheats.
