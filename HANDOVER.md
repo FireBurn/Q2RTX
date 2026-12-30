@@ -3,6 +3,15 @@
 Last updated: 2026-12-30, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
 
+## The library without the Vulkan loader (2026-12-30)
+
+- The library calls Vulkan through a table of functions, one per context (`src/internal/usvk_vk.h`). Without functions from
+  the caller it has the system loader's, as before. Q2RTX gives only `getDeviceProcAddr`.
+- `USVK_NO_LOADER` leaves the loader out, for programs such as yuzu that open a driver themselves.
+- Pictures from every scaler and frame generator are the same as before on the 780M and R9700, in both builds. Checked live
+  with validation: FSR 3 on the 780M and SGSR 2 on the R9700, both with FSR 3.1.6 at 2x. Only the known gamescope message.
+- It builds for Android (NDK 29, arm64, API 30) but has not run there.
+
 ## Menu order and frame rates (2026-12-30)
 
 - The model menu asks the library for its order (`usvkScalerGetMenuScaler`): Off, Auto, FSR 1, 3 and 4, XeSS, DLSS 4 and 5,
