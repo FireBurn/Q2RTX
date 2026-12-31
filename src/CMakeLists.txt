@@ -721,26 +721,10 @@ IF(TARGET usvk_setup)
     SET_TARGET_PROPERTIES(usvk_setup PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${SETUP_DIR}$<0:>")
     FILE(READ "${CMAKE_SOURCE_DIR}/extern/UniversalScalers-Vulkan/upstream/dxil-spirv/LICENSES.txt" SETUP_LICENSES)
     FILE(READ "${CMAKE_SOURCE_DIR}/extern/UniversalScalers-Vulkan/upstream/zstd-1.6.0/LICENSE" ZSTD_LICENSE)
-    FILE(WRITE "${SETUP_DIR}/usvk-setup-licenses.txt" "${SETUP_LICENSES}\n\nzstd\n\n${ZSTD_LICENSE}")
+    FILE(READ "${CMAKE_SOURCE_DIR}/extern/UniversalScalers-Vulkan/upstream/glslang-16.7.0/LICENSE.txt" GLSLANG_LICENSE)
+    FILE(WRITE "${SETUP_DIR}/usvk-setup-licenses.txt" "${SETUP_LICENSES}\n\nzstd\n\n${ZSTD_LICENSE}\n\nglslang\n\n${GLSLANG_LICENSE}")
     IF(TARGET client)
         ADD_DEPENDENCIES(client usvk_setup)
-    ENDIF()
-    # Without this the DLSS sets need glslang from the system.
-    IF(TARGET glslang-standalone)
-        CONFIGURE_FILE("${CMAKE_SOURCE_DIR}/extern/glslang/LICENSE.txt"
-            "${SETUP_DIR}/glslang-licenses.txt" COPYONLY)
-        IF(CMAKE_STRIP AND NOT MSVC)
-            SET(STRIP_GLSLANG COMMAND ${CMAKE_STRIP}
-                "${SETUP_DIR}/$<TARGET_FILE_NAME:glslang-standalone>")
-        ENDIF()
-        ADD_CUSTOM_TARGET(upscaler_glslang ALL
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:glslang-standalone>
-                "${SETUP_DIR}/"
-            ${STRIP_GLSLANG}
-            DEPENDS glslang-standalone)
-        IF(TARGET client)
-            ADD_DEPENDENCIES(client upscaler_glslang)
-        ENDIF()
     ENDIF()
 ENDIF()
 

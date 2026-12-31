@@ -780,7 +780,7 @@ static void fetch_missing_models(void)
         Com_Printf("Upscaler files: preparing in the background. Set flt_fetch_models 0 to prevent this.\n");
         publish_scaler_availability();
     } else
-        Com_WPrintf("Upscaler files: usvk-setup, which prepares them, does not start (%s)\n", usvkResultToString(result));
+        Com_WPrintf("Upscaler files: they cannot be prepared (%s)\n", usvkResultToString(result));
 }
 
 // True once, when there may be new files.

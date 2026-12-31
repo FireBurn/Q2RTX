@@ -28,8 +28,10 @@ Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 - [x] DLSS 4 and 4.5 weights from the DLL without a GPU.
 - [x] The same for DLSS frame generation weights.
 - [x] FSR 3 with B10G11R11 images, and the reason when a dispatch fails (780M live).
-- [-] DLSS 4 and 4.5 with 64-row matrices: right in software, not yet run on an Adreno.
-- [ ] DLSS 5 matrix kernels for 64x16x16, if an Adreno shows DLSS 4 gains enough from them.
+- [x] DLSS 4 and 4.5 with 64-row matrices (Adreno 840 with Turnip).
+- [x] Download and convert the vendors' files inside the library (Linux, Android; Windows under Wine).
+- [ ] Run that on a real Windows PC.
+- [ ] DLSS 5 matrix kernels for 64x16x16, for Adreno.
 - [ ] Explain the single GPU hang on the first model M run, if it returns.
 - [x] DLSS 5 software tier within 32 KB of shared memory, for NVIDIA cards (pictures unchanged).
 - [x] Keep DLSS 5's two matrix tiers to AMD, whose lane order they rely on.

@@ -3,11 +3,25 @@
 Last updated: 2026-12-31, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
 
+## The library fetches the vendors' files itself, and DLSS 4 on Adreno (2026-12-31)
+
+- Library 47f6964 (version 2.4.0). Downloading and converting moved from the program `usvk-setup` into the library
+  (`src/setup`), on a low-priority thread. The program calls the same code. glslang, zstd and dxil-spirv are built in under
+  names of their own, so neither the game nor the player needs glslang.
+- It downloads with WinHTTP, Java's classes in an Android app, or libcurl or `curl`. A game can fetch only what one scaler
+  needs (`usvkAssetsFetchSets`), and the loader and all functions work from any thread.
+- Checked: all 2,120 files are the same from Linux, and from an app on a OnePlus 15. The Windows build under Wine: DLSS, DLSS
+  frame generation and XeSS frame generation only. Not checked on a real Windows PC. Thread sanitizer: clean.
+- Live on the 780M with validation, from an empty folder: FSR 4, XeSS and DLSS 5 fetched during play, only gamescope's known
+  messages. Quitting during a download works.
+- DLSS 4 and 4.5 on an Adreno 840 with Turnip at 640x360 to 1280x720: K 16 ms, M 39 ms, L 54 ms, with the 780M's quality.
+  Qualcomm's own driver takes minutes to compile them, so they are off there.
+
 ## Matrices on Adreno, and reasons from FSR 3 (2026-12-31)
 
 - Library b2f976d, asked for by yuzu. DLSS 4 and 4.5 pick the matrix shape from the driver's list: 16x16x16 (AMD) or 64x16x16
   (Adreno 840 and 850). Before, only 16x16x16 was used. To keep a device off matrices, clear `supportsCooperativeMatrix`.
-- The 64-row shaders have never run on an Adreno. With their matrices replaced by ordinary code on the 780M they score as the
+- Since run on an Adreno 840: see above. With their matrices replaced by ordinary code on the 780M they score as the
   16-row ones do: 28.79 dB (K), 30.20 (M), 30.44 (L).
 - DLSS 5's matrix tiers stay AMD only: their kernels take matrix elements by lane, in AMD's order, and are built round
   16x16x16 tiles. FSR 4 FP8 and FSR 4 ML frame generation need FP8 matrices, which Adreno does not list.
@@ -76,14 +90,14 @@ Run on RDNA3, RDNA4 and Vega only; see below for other cards. Do not test on the
 - SGSR 2 marked every silhouette as disoccluded. It now uses Qualcomm's own depth test.
 
 - FSR 4, XeSS, DLSS 4 and 4.5 and the frame generators set themselves up. When a card can use one and its files are
-  missing, the library runs `usvk-setup` in the background: up to 410 MB from AMD's, Intel's and NVIDIA's
+  missing, the library does it on a thread of its own: up to 410 MB from AMD's, Intel's and NVIDIA's
   repositories, checked by SHA-256, converted, and switched on without a restart. `flt_fetch_models 0` turns it off.
-- Since library 2.1.0 (2026-12-28) all of this is C++, in the library's `tools/setup`, and needs no Python. All 2,118
+- Since library 2.1.0 (2026-12-28) all of this is C++, in the library's `src/setup`, and needs no Python. All 2,118
   files equal those of the Python tools byte for byte. Weights equal the earlier captures, apart from rounding in the
   last bit or two of 7,018 values of DLSS 4 K.
 - The files are in a folder that games share: `~/.local/share/universal-scalers`, or `%LOCALAPPDATA%\UniversalScalers`.
   Files that an earlier Q2RTX put in the user's `baseq2` are moved there if they are current. Each set has a version;
-  old ones are removed when nothing uses them. `usvk-setup` lives in `baseq2/tools/universal-scalers`.
+  old ones are removed when nothing uses them. `usvk-setup`, for doing it by hand, is in `baseq2/tools/universal-scalers`.
 - A newer library can replace the one in the game: `usvk-setup install-library`. The console says which is in use.
   Checked live with a build numbered 2.2.0: DLSS 5 with DLSS frame generation, FSR 3, FSR 4, XeSS, DLSS 4 and NIS.
 - Checked live with validation on the R9700 (first start with older files) and 780M (from the shared folder). Checked
