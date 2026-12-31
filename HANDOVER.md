@@ -5,13 +5,15 @@ milestone and immediately before ending or transferring the session.
 
 ## The library fetches the vendors' files itself, and DLSS 4 on Adreno (2026-12-31)
 
-- Library 47f6964 (version 2.4.0). Downloading and converting moved from the program `usvk-setup` into the library
+- Library 9289caa (version 2.4.0). Downloading and converting moved from the program `usvk-setup` into the library
   (`src/setup`), on a low-priority thread. The program calls the same code. glslang, zstd and dxil-spirv are built in under
   names of their own, so neither the game nor the player needs glslang.
 - It downloads with WinHTTP, Java's classes in an Android app, or libcurl or `curl`. A game can fetch only what one scaler
   needs (`usvkAssetsFetchSets`), and the loader and all functions work from any thread.
 - Checked: all 2,120 files are the same from Linux, and from an app on a OnePlus 15. The Windows build under Wine: DLSS, DLSS
-  frame generation and XeSS frame generation only. Not checked on a real Windows PC. Thread sanitizer: clean.
+  frame generation and XeSS frame generation only. CI fetches XeSS, DLSS and
+  their frame generators on real Windows and with GCC. Thread sanitizer: clean.
+- GCC made different XeSS shaders than Clang until 9289caa: dxil-spirv created two ids in one argument list.
 - Live on the 780M with validation, from an empty folder: FSR 4, XeSS and DLSS 5 fetched during play, only gamescope's known
   messages. Quitting during a download works.
 - DLSS 4 and 4.5 on an Adreno 840 with Turnip at 640x360 to 1280x720: K 16 ms, M 39 ms, L 54 ms, with the 780M's quality.

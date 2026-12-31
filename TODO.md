@@ -30,7 +30,7 @@ Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 - [x] FSR 3 with B10G11R11 images, and the reason when a dispatch fails (780M live).
 - [x] DLSS 4 and 4.5 with 64-row matrices (Adreno 840 with Turnip).
 - [x] Download and convert the vendors' files inside the library (Linux, Android; Windows under Wine).
-- [ ] Run that on a real Windows PC.
+- [x] Run that on real Windows (CI, XeSS and DLSS sets).
 - [ ] DLSS 5 matrix kernels for 64x16x16, for Adreno.
 - [ ] Explain the single GPU hang on the first model M run, if it returns.
 - [x] DLSS 5 software tier within 32 KB of shared memory, for NVIDIA cards (pictures unchanged).
