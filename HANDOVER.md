@@ -3,6 +3,19 @@
 Last updated: 2026-12-31, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
 
+## Matrices on Adreno, and reasons from FSR 3 (2026-12-31)
+
+- Library b2f976d, asked for by yuzu. DLSS 4 and 4.5 pick the matrix shape from the driver's list: 16x16x16 (AMD) or 64x16x16
+  (Adreno 840 and 850). Before, only 16x16x16 was used. To keep a device off matrices, clear `supportsCooperativeMatrix`.
+- The 64-row shaders have never run on an Adreno. With their matrices replaced by ordinary code on the 780M they score as the
+  16-row ones do: 28.79 dB (K), 30.20 (M), 30.44 (L).
+- DLSS 5's matrix tiers stay AMD only: their kernels take matrix elements by lane, in AMD's order, and are built round
+  16x16x16 tiles. FSR 4 FP8 and FSR 4 ML frame generation need FP8 matrices, which Adreno does not list.
+- FSR 3 takes B10G11R11 images, input and output. Its output shader no longer names a storage format.
+- `UsVkUpscalerDispatchDesc::errorText` gives the reason a dispatch failed, for every scaler, and FSR 3 no longer turns every
+  failure into -5. Q2RTX prints it.
+- Live on the 780M with validation: FSR 3 and DLSS 4.5 L, only the known gamescope message.
+
 ## Frame generation pacing and a target rate (2026-12-31)
 
 - Library 92abbff. It now decides how many frames to show for each rendered one (`usvkFrameGenPace`), from the game's own rate,

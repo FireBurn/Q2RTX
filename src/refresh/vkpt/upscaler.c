@@ -1105,11 +1105,15 @@ VkResult vkpt_upscaler_do(VkCommandBuffer cmd_buf)
     desc.frameIndex = frame->frame_id ? frame->frame_id : (uint64_t)qvk.frame_counter + 1u;
     desc.frameSlot = qvk.current_frame_index;
 
+    char why[160] = "";
+    desc.errorText = why;
+    desc.errorTextSize = sizeof(why);
+
     UsVkResult res = usvkUpscalerDispatch(upscaler_ctx, &desc);
     if (res != USVK_OK) {
         END_PERF_MARKER(cmd_buf, PROFILER_FSR);
         upscaler_reset_next = true;
-        Com_WPrintf("Upscaler: dispatch failed (%s)\n", usvkResultToString(res));
+        Com_WPrintf("Upscaler: dispatch failed: %s\n", why);
         return VK_ERROR_UNKNOWN;
     }
 
@@ -1156,9 +1160,13 @@ void vkpt_upscaler_do_after_tone_mapping(VkCommandBuffer cmd_buf)
     desc.frameIndex = (uint64_t)qvk.frame_counter + 1u;
     desc.frameSlot = qvk.current_frame_index;
 
+    char why[160] = "";
+    desc.errorText = why;
+    desc.errorTextSize = sizeof(why);
+
     const UsVkResult res = usvkUpscalerDispatch(upscaler_ctx, &desc);
     if (res != USVK_OK)
-        Com_WPrintf("Upscaler: dispatch failed (%s)\n", usvkResultToString(res));
+        Com_WPrintf("Upscaler: dispatch failed: %s\n", why);
     upscaler_reset_next = res != USVK_OK;
     upscaler_last_frame = qvk.frame_counter;
 
