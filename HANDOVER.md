@@ -1,7 +1,23 @@
 # FidelityFX Vulkan handover
 
-Last updated: 2026-12-30, Europe/London.  Update this file at every meaningful
+Last updated: 2026-12-31, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
+
+## Frame generation pacing and a target rate (2026-12-31)
+
+- Library 92abbff. It now decides how many frames to show for each rendered one (`usvkFrameGenPace`), from the game's own rate,
+  the time presenting held it up and the display's refresh rate. Q2RTX's own rate limiter is gone. `vid.get_refresh_rate` is new.
+- New settings, from the library's catalogue: multiplier `auto`, and `flt_frame_gen_target` (none, display, or a rate), which
+  tops up the rendered frames to that rate. The last frame shown for a rendered one can then be a generated one.
+- No more frames are generated than the display has refreshes for. A 60 fps game on a 60 Hz display generates nothing at 2x.
+- Live on the 780M with validation, only the known gamescope message. Rendered to shown: auto 40 to 120 at 144 Hz; target
+  40 to 60 (FSR 3, DLSS), 20 to 60, 40 to 90; 4x 30 to 120 (FSR 3, XeSS).
+- On the R9700, FSR 4 and DLSS run with no new messages, but the llama server kept that card busy, so its rates say nothing.
+  Repeat them when it is idle.
+- Presentation is FIFO. A target below the refresh rate reaches its rate, but its frames are not spaced evenly: Q2RTX does
+  not use the present times that the pacer gives.
+- The library also makes frames from only the finished picture, for yuzu, and FSR 3 frame generation now gets the right HDR
+  transfer function.
 
 ## The library without the Vulkan loader (2026-12-30)
 

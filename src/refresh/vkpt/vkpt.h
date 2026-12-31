@@ -897,7 +897,11 @@ VkResult vkpt_upscaler_final_blit(VkCommandBuffer cmd_buf, bool warp);
 void vkpt_upscaler_retire(uint32_t frame_slot);
 /* Frame generation (FSR3 analytical, FSR4 ML or DLSS) is recorded after tone mapping.
  * The presenter owns acquire/submit/present; these functions only record compute work. */
+/* The most frames shown for a rendered one. */
 uint32_t vkpt_upscaler_frame_generation_multiplier(void);
+/* How many to show for this one. Once per frame; held_ms is how long presenting the last one took. */
+uint32_t vkpt_upscaler_frame_generation_pace(float held_ms);
+bool vkpt_upscaler_frame_generation_slot_is_generated(uint32_t slot);
 const char *vkpt_upscaler_frame_generation_active_label(void);
 const char *vkpt_upscaler_frame_generation_failure(void);
 void vkpt_upscaler_frame_generation_publish_idle_status(void);
@@ -910,12 +914,10 @@ bool vkpt_upscaler_frame_generation_reset_pending(void);
 void vkpt_upscaler_frame_generation_publish_status(bool active, const char *reason);
 /* Prepares this frame and records the first of slot_count - 1 generated frames. */
 VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
-	uint32_t slot_count, bool *out_generated_frame_safe);
-/* Replaces the generated image with the one for a later slot of the same frame. */
+	bool *out_generated_frame_safe);
+/* Replaces the generated image with the one for a later slot. */
 VkResult vkpt_upscaler_frame_generation_record_slot(VkCommandBuffer cmd_buf,
-	uint32_t slot, uint32_t slot_count);
-/* Called after Q2RTX's per-slot submission fence signals, so the SDK 2.4
- * frame generator may safely free its retained imported-image views. */
+	uint32_t slot);
 void vkpt_upscaler_frame_generation_retire(uint32_t frame_slot);
 
 VkResult vkpt_bloom_initialize(void);

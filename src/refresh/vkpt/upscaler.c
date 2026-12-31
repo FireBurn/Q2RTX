@@ -212,16 +212,10 @@ static bool framegen_ctx_hdr = false;
 static UsVkFrameGenBackend framegen_ctx_backend;
 static uint64_t framegen_frame_ids[MAX_FRAMES_IN_FLIGHT];
 
-static unsigned fg_low_rate_frames = 0;
-static unsigned fg_recovery_frames = 0;
-static bool fg_rate_blocked = false;
-static uint64_t fg_last_rate_frame_id = 0;
-static bool fg_rate_frame_seen = false;
-static bool fg_rate_admitted_previous_frame = false;
-static float fg_enable_baseline_fps = 0.0f;
-static float fg_active_input_fps = 0.0f;
-static float fg_recovery_required_fps = 0.0f;
-static float fg_recovery_input_fps = 0.0f;
+static UsVkFrameGenPacer framegen_pacer;
+static UsVkFrameGenPacing framegen_pacing;
+static float framegen_shown_per_frame;
+static unsigned framegen_idle_frames;
 
 /* ── Cvar Helpers ────────────────────────────────────────────────────────── */
 
@@ -641,6 +635,9 @@ static VkResult create_frame_generation_context(void)
     ci.flags = USVK_FRAMEGEN_FLAG_LINEAR_COLOR;
     ci.backend = backend;
     ci.assetLoader = asset_loader();
+    char why[96] = "";
+    ci.errorText = why;
+    ci.errorTextSize = sizeof(why);
 
     UsVkResult res = usvkFrameGenCreate(&ci, &framegen_ctx);
     if (res != USVK_OK || !framegen_ctx) {
@@ -648,7 +645,7 @@ static VkResult create_frame_generation_context(void)
         framegen_ctx_ok = false;
         Q_snprintf(framegen_failure, sizeof(framegen_failure), "unavailable: %s at %ux%u: %s",
                    usvkFrameGenGetBackendName(backend), qvk.extent_unscaled.width, qvk.extent_unscaled.height,
-                   res == USVK_ERROR_UNSUPPORTED ? "output size not supported" : usvkResultToString(res));
+                   why[0] ? why : usvkResultToString(res));
         framegen_failure_size = qvk.extent_unscaled;
         framegen_failure_backend = backend;
         return VK_NOT_READY;
@@ -663,104 +660,21 @@ static VkResult create_frame_generation_context(void)
     return VK_SUCCESS;
 }
 
-static void frame_generation_publish_logical_rate(float input_fps, bool active)
+static UsVkFrameGenSettings framegen_settings(void)
 {
-    char rendered_text[32];
-    char generated_text[32];
-    uint32_t mult = vkpt_upscaler_frame_generation_multiplier();
-
-    Q_snprintf(rendered_text, sizeof(rendered_text), "%.1f", input_fps);
-    Q_snprintf(generated_text, sizeof(generated_text), "%.1f",
-               active ? input_fps * (float)mult : 0.0f);
-    if (cvar_flt_frame_generation_rendered_fps)
-        Cvar_SetByVar(cvar_flt_frame_generation_rendered_fps, rendered_text, FROM_CODE);
-    if (cvar_flt_frame_generation_generated_fps)
-        Cvar_SetByVar(cvar_flt_frame_generation_generated_fps, generated_text, FROM_CODE);
+    const UsVkSettings settings = current_settings();
+    UsVkFrameGenSettings out;
+    usvkSettingsGetFrameGen(&settings, vid.get_refresh_rate ? vid.get_refresh_rate() : 0.0f, &out);
+    out.multiplier = min(out.multiplier, usvkFrameGenMaxMultiplier(requested_framegen_backend()));
+    return out;
 }
 
-static bool frame_generation_rate_is_eligible(void)
+static void frame_generation_publish_rates(float rendered, float shown)
 {
-    const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
-    const float minimum_fps = current_settings().values[USVK_OPTION_FRAME_GEN_MIN_FPS];
-
-    if (minimum_fps <= 0.0f) {
-        if (frame && frame->frame_time_ms > 0.0f && frame->frame_time_ms <= 1000.0f &&
-            (!fg_rate_frame_seen || fg_last_rate_frame_id != frame->frame_id)) {
-            fg_last_rate_frame_id = frame->frame_id;
-            fg_rate_frame_seen = true;
-            frame_generation_publish_logical_rate(1000.0f / frame->frame_time_ms,
-                fg_rate_admitted_previous_frame);
-        }
-        fg_low_rate_frames = 0;
-        fg_recovery_frames = 0;
-        fg_rate_blocked = false;
-        fg_enable_baseline_fps = 0.0f;
-        fg_active_input_fps = 0.0f;
-        fg_recovery_required_fps = 0.0f;
-        fg_recovery_input_fps = 0.0f;
-        return true;
-    }
-
-    if (!frame || frame->frame_time_ms <= 0.0f || frame->frame_time_ms > 1000.0f)
-        return !fg_rate_blocked;
-
-    if (fg_rate_frame_seen && fg_last_rate_frame_id == frame->frame_id)
-        return !fg_rate_blocked;
-    fg_last_rate_frame_id = frame->frame_id;
-    fg_rate_frame_seen = true;
-
-    const float input_fps = 1000.0f / frame->frame_time_ms;
-    const bool was_active = fg_rate_admitted_previous_frame;
-    frame_generation_publish_logical_rate(input_fps, was_active);
-
-    if (!fg_rate_blocked) {
-        if (was_active) {
-            fg_active_input_fps = fg_active_input_fps > 0.0f
-                ? fg_active_input_fps * 0.75f + input_fps * 0.25f
-                : input_fps;
-        } else {
-            fg_enable_baseline_fps = input_fps;
-            fg_active_input_fps = 0.0f;
-        }
-        if (input_fps < minimum_fps) {
-            fg_recovery_frames = 0;
-            if (++fg_low_rate_frames >= 4u) {
-                fg_rate_blocked = true;
-                fg_recovery_input_fps = 0.0f;
-                fg_recovery_required_fps = Q_clipf(minimum_fps * 4.0f,
-                    minimum_fps + 2.0f, 240.0f);
-                if (fg_enable_baseline_fps > 0.0f && fg_active_input_fps > 0.0f) {
-                    const float active_fraction = fg_active_input_fps / fg_enable_baseline_fps;
-                    if (active_fraction > 0.1f && active_fraction < 1.0f) {
-                        const float measured = Q_clipf(
-                            minimum_fps / active_fraction + 2.0f,
-                            minimum_fps + 2.0f, 240.0f);
-                        if (measured > fg_recovery_required_fps)
-                            fg_recovery_required_fps = measured;
-                    }
-                }
-            }
-        } else {
-            fg_low_rate_frames = 0;
-        }
-    } else {
-        fg_recovery_input_fps = fg_recovery_input_fps > 0.0f
-            ? fg_recovery_input_fps * 0.75f + input_fps * 0.25f
-            : input_fps;
-        if (input_fps >= fg_recovery_required_fps) {
-            fg_low_rate_frames = 0;
-            if (++fg_recovery_frames >= 8u) {
-                fg_recovery_frames = 0;
-                fg_rate_blocked = false;
-                fg_enable_baseline_fps = fg_recovery_input_fps;
-                fg_active_input_fps = 0.0f;
-                fg_recovery_required_fps = 0.0f;
-            }
-        } else {
-            fg_recovery_frames = 0;
-        }
-    }
-    return !fg_rate_blocked;
+    if (cvar_flt_frame_generation_rendered_fps)
+        Cvar_SetByVar(cvar_flt_frame_generation_rendered_fps, va("%.1f", rendered), FROM_CODE);
+    if (cvar_flt_frame_generation_generated_fps)
+        Cvar_SetByVar(cvar_flt_frame_generation_generated_fps, va("%.1f", shown), FROM_CODE);
 }
 
 #endif /* VKPT_UNIVERSAL_SCALERS */
@@ -833,15 +747,6 @@ void vkpt_upscaler_request_reset(void)
 #ifdef VKPT_UNIVERSAL_SCALERS
     upscaler_reset_next = true;
     framegen_reset_next = true;
-    fg_low_rate_frames = 0;
-    fg_recovery_frames = 0;
-    fg_rate_blocked = false;
-    fg_rate_frame_seen = false;
-    fg_rate_admitted_previous_frame = false;
-    fg_enable_baseline_fps = 0.0f;
-    fg_active_input_fps = 0.0f;
-    fg_recovery_required_fps = 0.0f;
-    fg_recovery_input_fps = 0.0f;
 #endif
 }
 
@@ -1300,18 +1205,55 @@ void vkpt_upscaler_retire(uint32_t frame_slot)
 uint32_t vkpt_upscaler_frame_generation_multiplier(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
-    const int most = (int)usvkFrameGenMaxMultiplier(requested_framegen_backend());
-    return (uint32_t)Q_clip((int)current_settings().values[USVK_OPTION_FRAME_GEN_MULTIPLIER], 2, most);
+    return framegen_settings().multiplier;
 #else
     return 2u;
+#endif
+}
+
+uint32_t vkpt_upscaler_frame_generation_pace(float held_ms)
+{
+#ifdef VKPT_UNIVERSAL_SCALERS
+    const UsVkFrameGenSettings settings = framegen_settings();
+    const UsVkFrameGenPacingInfo info = {
+        .now = usvkFrameGenGetTime(),
+        .heldMilliseconds = held_ms,
+        .displayHz = vid.get_refresh_rate ? vid.get_refresh_rate() : 0.0f,
+        .multiplier = settings.multiplier,
+        .targetFps = settings.targetFps,
+        .minFps = settings.minFps,
+    };
+    usvkFrameGenPace(&framegen_pacer, &info, &framegen_pacing);
+    framegen_idle_frames = framegen_pacing.generatedCount ? 0u : framegen_idle_frames + 1u;
+    framegen_shown_per_frame += 0.1f * ((float)framegen_pacing.frameCount - framegen_shown_per_frame);
+    if (framegen_pacer.frameTime > 0.0) {
+        const float rendered = (float)(1.0 / framegen_pacer.frameTime);
+        frame_generation_publish_rates(rendered, rendered * framegen_shown_per_frame);
+    }
+    return framegen_pacing.frameCount;
+#else
+    (void)held_ms;
+    return 1u;
+#endif
+}
+
+bool vkpt_upscaler_frame_generation_slot_is_generated(uint32_t slot)
+{
+#ifdef VKPT_UNIVERSAL_SCALERS
+    return slot < framegen_pacing.frameCount && framegen_pacing.frames[slot].generated;
+#else
+    (void)slot;
+    return false;
 #endif
 }
 
 const char *vkpt_upscaler_frame_generation_active_label(void)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
-    return va("%s active (%ux)", usvkFrameGenGetBackendName(framegen_ctx_backend),
-              qvk.framegen_slot_count);
+    /* A target leaves some rendered frames without generated ones. */
+    return framegen_idle_frames < 30u
+        ? va("%s active", usvkFrameGenGetBackendName(framegen_ctx_backend))
+        : va("%s active, rendered frames only at this rate", usvkFrameGenGetBackendName(framegen_ctx_backend));
 #else
     return "off";
 #endif
@@ -1383,26 +1325,14 @@ bool vkpt_upscaler_frame_generation_prepare_present(void)
 #ifdef VKPT_UNIVERSAL_SCALERS
     if (!vkpt_upscaler_frame_generation_is_requested())
         return false;
-    if (!frame_generation_rate_is_eligible()) {
-        char reason[128];
-        fg_rate_admitted_previous_frame = false;
-        Q_snprintf(reason, sizeof(reason),
-                   "fallback: rendered input below %.0f FPS threshold",
-                   current_settings().values[USVK_OPTION_FRAME_GEN_MIN_FPS]);
-        vkpt_upscaler_frame_generation_publish_status(false, reason);
-        return false;
-    }
     const bool need_create = !framegen_ctx_ok || !framegen_ctx ||
         framegen_ctx_backend != requested_framegen_backend() ||
         framegen_ctx_dw != qvk.extent_unscaled.width ||
         framegen_ctx_dh != qvk.extent_unscaled.height ||
         framegen_ctx_hdr != (qvk.surf_is_hdr != 0);
-    if (need_create && create_frame_generation_context() != VK_SUCCESS) {
-        fg_rate_admitted_previous_frame = false;
+    if (need_create && create_frame_generation_context() != VK_SUCCESS)
         return false;
-    }
-    fg_rate_admitted_previous_frame = vkpt_upscaler_frame_generation_is_ready();
-    return fg_rate_admitted_previous_frame;
+    return vkpt_upscaler_frame_generation_is_ready();
 #else
     return false;
 #endif
@@ -1455,11 +1385,11 @@ void vkpt_upscaler_frame_generation_publish_status(bool active, const char *reas
 #ifdef VKPT_UNIVERSAL_SCALERS
 static UsVkFrameGenDispatchDesc framegen_dispatch;
 
-static VkResult dispatch_generated_frame(VkCommandBuffer cmd_buf, uint32_t slot, uint32_t slot_count)
+static VkResult dispatch_generated_frame(VkCommandBuffer cmd_buf, uint32_t slot)
 {
     const VkImageSubresourceRange color_range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     framegen_dispatch.commandBuffer = cmd_buf;
-    framegen_dispatch.interpolationPhase = (float)(slot + 1u) / (float)slot_count;
+    framegen_dispatch.interpolationPhase = framegen_pacing.frames[slot].phase;
     const UsVkResult r = usvkFrameGenDispatch(framegen_ctx, &framegen_dispatch);
     if (r != USVK_OK) {
         framegen_reset_next = true;
@@ -1481,8 +1411,7 @@ static VkResult dispatch_generated_frame(VkCommandBuffer cmd_buf, uint32_t slot,
 }
 #endif
 
-VkResult vkpt_upscaler_frame_generation_record_slot(VkCommandBuffer cmd_buf,
-    uint32_t slot, uint32_t slot_count)
+VkResult vkpt_upscaler_frame_generation_record_slot(VkCommandBuffer cmd_buf, uint32_t slot)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
     const VkImageSubresourceRange color_range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
@@ -1497,17 +1426,15 @@ VkResult vkpt_upscaler_frame_generation_record_slot(VkCommandBuffer cmd_buf,
         .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
         .newLayout = VK_IMAGE_LAYOUT_GENERAL,
     );
-    return dispatch_generated_frame(cmd_buf, slot, slot_count);
+    return dispatch_generated_frame(cmd_buf, slot);
 #else
     (void)cmd_buf;
     (void)slot;
-    (void)slot_count;
     return VK_NOT_READY;
 #endif
 }
 
-VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
-    uint32_t slot_count, bool *out_generated_frame_safe)
+VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf, bool *out_generated_frame_safe)
 {
 #ifdef VKPT_UNIVERSAL_SCALERS
     const VkptTemporalFrame *frame = vkpt_temporal_get_frame();
@@ -1619,9 +1546,11 @@ VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
     fg_disp.reset = fg_prep.reset;
 
     framegen_dispatch = fg_disp;
-    const VkResult dispatched = dispatch_generated_frame(cmd_buf, 0, slot_count);
-    if (dispatched != VK_SUCCESS)
-        return dispatched;
+    if (framegen_pacing.frames[0].generated) {
+        const VkResult dispatched = dispatch_generated_frame(cmd_buf, 0);
+        if (dispatched != VK_SUCCESS)
+            return dispatched;
+    }
 
     framegen_reset_next = false;
     if (out_generated_frame_safe)
@@ -1629,7 +1558,6 @@ VkResult vkpt_upscaler_frame_generation_record(VkCommandBuffer cmd_buf,
     return VK_SUCCESS;
 #else
     (void)cmd_buf;
-    (void)slot_count;
     if (out_generated_frame_safe)
         *out_generated_frame_safe = false;
     return VK_NOT_READY;

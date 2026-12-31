@@ -273,6 +273,12 @@ static char *get_mode_list(void)
     return buf;
 }
 
+static float get_refresh_rate(void)
+{
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(sdl.window));
+    return mode ? mode->refresh_rate : 0.0f;
+}
+
 static void set_mode(void)
 {
     vrect_t rc;
@@ -660,6 +666,7 @@ const vid_driver_t vid_sdl = {
     .pump_events = pump_events,
 
     .get_mode_list = get_mode_list,
+    .get_refresh_rate = get_refresh_rate,
     .get_dpi_scale = get_dpi_scale,
     .set_mode = set_mode,
 

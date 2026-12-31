@@ -32,6 +32,7 @@ typedef struct {
 
     char *(*get_mode_list)(void);
     int (*get_dpi_scale)(void);
+    float (*get_refresh_rate)(void); // 0: not known
     void (*set_mode)(void);
 
     void *(*get_proc_addr)(const char *sym);

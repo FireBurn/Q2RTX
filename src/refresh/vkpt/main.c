@@ -3790,7 +3790,7 @@ R_RenderFrame_RTX(refdef_t *fd)
 			bool generated_frame_safe = false;
 			BEGIN_PERF_MARKER(post_cmd_buf, PROFILER_FRAME_GENERATION);
 			VkResult framegen_result = vkpt_upscaler_frame_generation_record(post_cmd_buf,
-				qvk.framegen_slot_count, &generated_frame_safe);
+				&generated_frame_safe);
 			END_PERF_MARKER(post_cmd_buf, PROFILER_FRAME_GENERATION);
 			if (framegen_result == VK_SUCCESS) {
 				/* A reset dispatch seeds optical-flow/interpolation history from
@@ -4019,6 +4019,19 @@ void vkpt_drs_get_diagnostics(VkptDrsDiagnostics *diagnostics)
 	diagnostics->max_scale = cvar_drs_maxscale ? cvar_drs_maxscale->integer : 0;
 }
 
+/* Seconds that acquiring and presenting took since the last frame. */
+static double swapchain_held_time;
+
+static double
+swapchain_clock(void)
+{
+#ifdef VKPT_UNIVERSAL_SCALERS
+	return usvkFrameGenGetTime();
+#else
+	return 0.0;
+#endif
+}
+
 /* Adapter for the reusable presenter policy. It keeps Q2RTX's device-group
  * acquire path private while the multi-image acquire rules stay reusable by
  * any Vulkan WSI host. */
@@ -4027,6 +4040,7 @@ acquire_framegen_swapchain_image(void *user_data, VkSemaphore image_available,
 	uint32_t *image_index)
 {
 	(void)user_data;
+	const double before = swapchain_clock();
 #ifdef VKPT_DEVICE_GROUPS
 	VkAcquireNextImageInfoKHR acquire_info = {
 		.sType = VK_STRUCTURE_TYPE_ACQUIRE_NEXT_IMAGE_INFO_KHR,
@@ -4036,11 +4050,13 @@ acquire_framegen_swapchain_image(void *user_data, VkSemaphore image_available,
 		.fence = VK_NULL_HANDLE,
 		.deviceMask = (1 << qvk.device_count) - 1,
 	};
-	return vkAcquireNextImage2KHR(qvk.device, &acquire_info, image_index);
+	const VkResult result = vkAcquireNextImage2KHR(qvk.device, &acquire_info, image_index);
 #else
-	return vkAcquireNextImageKHR(qvk.device, qvk.swap_chain, ~((uint64_t)0),
+	const VkResult result = vkAcquireNextImageKHR(qvk.device, qvk.swap_chain, ~((uint64_t)0),
 		image_available, VK_NULL_HANDLE, image_index);
 #endif
+	swapchain_held_time += swapchain_clock() - before;
+	return result;
 }
 
 void
@@ -4137,6 +4153,10 @@ R_BeginFrame_RTX(void)
 		recreate_swapchain();
 	}
 
+	const uint32_t framegen_shown_frames = framegen_present_requested
+		? vkpt_upscaler_frame_generation_pace((float)(swapchain_held_time * 1e3)) : 1u;
+	swapchain_held_time = 0.0;
+
 	retry:;
 
 	if (!qvk.swap_chain) // we're minimized, don't render
@@ -4204,7 +4224,7 @@ R_BeginFrame_RTX(void)
 		uint32_t acquired = 0;
 		VkResult res_swapchain = usvkFrameGenAcquireImages(
 			acquire_framegen_swapchain_image, NULL, semaphores,
-			vkpt_upscaler_frame_generation_multiplier(),
+			framegen_shown_frames,
 			qvk.num_swap_chain_images, qvk.framegen_slot_images, &acquired);
 		if (res_swapchain == VK_ERROR_OUT_OF_DATE_KHR || res_swapchain == VK_SUBOPTIMAL_KHR) {
 			recreate_swapchain();
@@ -4222,14 +4242,7 @@ R_BeginFrame_RTX(void)
 			return;
 		}
 		qvk.current_swap_chain_image_index = qvk.framegen_slot_images[acquired - 1];
-		if (acquired < 2) {
-			qvk.framegen_present_active = false;
-			vkpt_upscaler_frame_generation_publish_status(false,
-				"fallback: no second swapchain image available");
-		} else {
-			/* Fewer images than asked for still show evenly spaced frames. */
-			qvk.framegen_slot_count = acquired;
-		}
+		qvk.framegen_slot_count = acquired;
 	} else
 #else
 	qvk.framegen_present_active = false;
@@ -4321,7 +4334,10 @@ present_swapchain_image(uint32_t image_index, VkSemaphore render_finished)
 	if (qvk.device_count > 1)
 		present_info.pNext = &group_present_info;
 #endif
-	return vkQueuePresentKHR(qvk.queue_graphics, &present_info);
+	const double before = swapchain_clock();
+	const VkResult result = vkQueuePresentKHR(qvk.queue_graphics, &present_info);
+	swapchain_held_time += swapchain_clock() - before;
+	return result;
 }
 
 /* Console screenshots run after R_EndFrame_RTX has presented the renderer's
@@ -4370,9 +4386,6 @@ R_EndFrame_RTX(void)
 	bool framegen_generated_presented = false;
 	bool framegen_alpha_ui_composited = false;
 	bool temporal_debug_active = false;
-#ifdef VKPT_UNIVERSAL_SCALERS
-	UsVkFrameGenMultiPresentPlan framegen_present_plan = { 0 };
-#endif
 	unsigned int temporal_debug_image = VKPT_IMG_CLEAR;
 	VkImageView temporal_debug_image_view = VK_NULL_HANDLE;
 	VkExtent2D temporal_debug_extent = { 0, 0 };
@@ -4403,24 +4416,16 @@ R_EndFrame_RTX(void)
 
 #ifdef VKPT_UNIVERSAL_SCALERS
 	if (qvk.framegen_present_active) {
-		/* The plan keeps each acquired semaphore with its slot, and puts the
-		 * real scene on every image when interpolation was reset or rejected,
-		 * so no acquired image is ever abandoned. */
-		if (!usvkFrameGenBuildMultiPresentPlan(qvk.framegen_slot_count,
-			qvk.framegen_slot_images, qvk.framegen_slot_semaphores, qvk.framegen_slot_count,
-			qvk.framegen_generated_frame_ready, !qvk.framegen_generated_frame_ready,
-			&framegen_present_plan)) {
-			Com_EPrintf("Frame generation: invalid presentation plan.\n");
-			recreate_swapchain();
-			return;
-		}
-		const bool alpha_ui_ready = vkpt_draw_prepare_alpha_ui_texture() == VK_SUCCESS;
-		if (!alpha_ui_ready) {
+		/* Every acquired image is presented: with the real scene when
+		 * interpolation was reset or rejected. */
+		const bool alpha_ui_ready = qvk.framegen_slot_count > 1 &&
+			vkpt_draw_prepare_alpha_ui_texture() == VK_SUCCESS;
+		if (qvk.framegen_slot_count > 1 && !alpha_ui_ready) {
 			Com_WPrintf("Frame generation: alpha UI target unavailable; using direct UI replay.\n");
 		}
 		framegen_generated_presented = true;
-		for (uint32_t slot = 0; slot + 1 < framegen_present_plan.slotCount; slot++) {
-			const uint32_t generated_index = framegen_present_plan.slots[slot].imageIndex;
+		for (uint32_t slot = 0; slot + 1 < qvk.framegen_slot_count; slot++) {
+			const uint32_t generated_index = qvk.framegen_slot_images[slot];
 			VkCommandBuffer generated_cmd = vkpt_begin_command_buffer(&qvk.cmd_buffers_graphics);
 			/* render-finished semaphores are owned by swapchain image *and* GPU.
 			 * The generated present is submitted only on GPU 0, but indexing by just
@@ -4429,7 +4434,7 @@ R_EndFrame_RTX(void)
 			VkSemaphore generated_signal = qvk.swap_chain_render_finished[
 				usvkFrameGenRenderFinishedSemaphoreIndex(
 					generated_index, 0, qvk.device_count)];
-			VkSemaphore generated_wait = framegen_present_plan.slots[slot].imageAvailableSemaphore;
+			VkSemaphore generated_wait = qvk.framegen_slot_semaphores[slot];
 			VkPipelineStageFlags generated_wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 			uint32_t device_index = 0;
 
@@ -4446,12 +4451,12 @@ R_EndFrame_RTX(void)
 					framegen_alpha_ui_composited = true;
 				}
 			}
-			bool interpolated = framegen_present_plan.slots[slot].useInterpolatedScene;
+			bool interpolated = qvk.framegen_generated_frame_ready &&
+				vkpt_upscaler_frame_generation_slot_is_generated(slot);
 			/* The first generated frame was recorded with the scene. Each later one
 			 * replaces it here, after the previous slot has drawn it. */
 			if (interpolated && slot > 0 &&
-				vkpt_upscaler_frame_generation_record_slot(generated_cmd, slot,
-					framegen_present_plan.slotCount) != VK_SUCCESS)
+				vkpt_upscaler_frame_generation_record_slot(generated_cmd, slot) != VK_SUCCESS)
 				interpolated = false;
 			if (frame_ready) {
 				vkpt_final_blit_with_descriptor_slot(generated_cmd,
@@ -4486,12 +4491,23 @@ R_EndFrame_RTX(void)
 		 * all of them.  Do not serialize the presents with a CPU fence here:
 		 * that defeats frame generation's intended cadence. */
 		qvk.current_swap_chain_image_index =
-			framegen_present_plan.slots[framegen_present_plan.slotCount - 1].imageIndex;
+			qvk.framegen_slot_images[qvk.framegen_slot_count - 1];
 	}
 #endif
 
 	VkCommandBuffer cmd_buf = vkpt_begin_command_buffer(&qvk.cmd_buffers_graphics);
 	ensure_acquired_swapchain_image_initialized(cmd_buf, qvk.current_swap_chain_image_index);
+
+	unsigned int scene_image = VKPT_IMG_TAA_OUTPUT;
+#ifdef VKPT_UNIVERSAL_SCALERS
+	/* With a target rate the last frame shown can be a generated one too. */
+	if (qvk.framegen_present_active && qvk.framegen_generated_frame_ready) {
+		const uint32_t last = qvk.framegen_slot_count - 1;
+		if (vkpt_upscaler_frame_generation_slot_is_generated(last) && (last == 0 ||
+			vkpt_upscaler_frame_generation_record_slot(cmd_buf, last) == VK_SUCCESS))
+			scene_image = VKPT_IMG_FSR_FRAMEGEN_OUTPUT;
+	}
+#endif
 
 	if (frame_ready)
 	{
@@ -4503,13 +4519,13 @@ R_EndFrame_RTX(void)
 		}
 		else if (vkpt_upscaler_is_enabled() && !qvk.frame_menu_mode)
 		{
-			vkpt_final_blit_with_descriptor_slot(cmd_buf, VKPT_IMG_TAA_OUTPUT,
+			vkpt_final_blit_with_descriptor_slot(cmd_buf, scene_image,
 				qvk.extent_unscaled, false, waterwarp, 0,
 				framegen_alpha_ui_composited);
 		}
 		else if (qvk.effective_aa_mode == AA_MODE_UPSCALE)
 		{
-			vkpt_final_blit_with_descriptor_slot(cmd_buf, VKPT_IMG_TAA_OUTPUT,
+			vkpt_final_blit_with_descriptor_slot(cmd_buf, scene_image,
 				qvk.extent_taa_output, false, waterwarp, 0,
 				framegen_alpha_ui_composited);
 		}
@@ -4521,11 +4537,11 @@ R_EndFrame_RTX(void)
 
 			if (extents_equal(qvk.extent_render, qvk.extent_unscaled) ||
 				(extents_equal(qvk.extent_render, extent_unscaled_half) && drs_effective_scale == 0)) // don't do nearest filter 2x upscale with DRS enabled
-				vkpt_final_blit_with_descriptor_slot(cmd_buf, VKPT_IMG_TAA_OUTPUT,
+				vkpt_final_blit_with_descriptor_slot(cmd_buf, scene_image,
 					qvk.extent_taa_output, false, waterwarp, 0,
 					framegen_alpha_ui_composited);
 			else
-				vkpt_final_blit_with_descriptor_slot(cmd_buf, VKPT_IMG_TAA_OUTPUT,
+				vkpt_final_blit_with_descriptor_slot(cmd_buf, scene_image,
 					qvk.extent_taa_output, true, waterwarp, 0,
 					framegen_alpha_ui_composited);
 		}
@@ -4543,7 +4559,7 @@ R_EndFrame_RTX(void)
 	VkSemaphore wait_semaphores[] = {
 #ifdef VKPT_UNIVERSAL_SCALERS
 		qvk.framegen_present_active
-			? framegen_present_plan.slots[framegen_present_plan.slotCount - 1].imageAvailableSemaphore
+			? qvk.framegen_slot_semaphores[qvk.framegen_slot_count - 1]
 			:
 #endif
 			  qvk.semaphores[qvk.current_frame_index][0].image_available

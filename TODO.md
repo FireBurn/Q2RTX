@@ -22,6 +22,9 @@ Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 - [x] Arm ASR, FSR 1 and SGSR 1.
 - [x] XeSS frame generation (R9700, 780M live; Renoir library test).
 - [x] Frame generation up to 6x with every method and every scaler.
+- [x] Automatic multiplier and a target rate (780M live).
+- [ ] Repeat the pacing runs on an idle R9700.
+- [ ] Space frames evenly when the target is below the refresh rate.
 - [x] DLSS 4 and 4.5 weights from the DLL without a GPU.
 - [x] The same for DLSS frame generation weights.
 - [ ] Explain the single GPU hang on the first model M run, if it returns.
