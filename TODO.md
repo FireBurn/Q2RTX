@@ -31,7 +31,8 @@ Status labels: `[x]` verified complete, `[-]` in progress/partially complete,
 - [x] DLSS 4 and 4.5 with 64-row matrices (Adreno 840 with Turnip).
 - [x] Download and convert the vendors' files inside the library (Linux, Android; Windows under Wine).
 - [x] Run that on real Windows (CI, XeSS and DLSS sets).
-- [ ] DLSS 5 matrix kernels for 64x16x16, for Adreno.
+- [x] DLSS 5 matrix kernels for 64x16x16, for Adreno. Works; too slow for play.
+- [x] Run `usvk_dlss_nr_test` on the R9700 with the attention fix.
 - [ ] Explain the single GPU hang on the first model M run, if it returns.
 - [x] DLSS 5 software tier within 32 KB of shared memory, for NVIDIA cards (pictures unchanged).
 - [x] Keep DLSS 5's two matrix tiers to AMD, whose lane order they rely on.

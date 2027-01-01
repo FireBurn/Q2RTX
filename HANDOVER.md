@@ -1,7 +1,24 @@
 # FidelityFX Vulkan handover
 
-Last updated: 2026-12-31, Europe/London.  Update this file at every meaningful
+Last updated: 2027-01-01, Europe/London.  Update this file at every meaningful
 milestone and immediately before ending or transferring the session.
+
+## DLSS 5 on Adreno, and a fault in its attention on every card (2026-12-31)
+
+- Library cc5be02.
+- c2ab9b8: the 512-channel attention layers read their weights in the wrong order in all three tiers since DLSS 5 was
+  added. Their shaders want pairs of tiles interleaved (`NR_ATTN_WPAIR`), which the host did only for ACO machine code. It
+  moved the picture by about 0.008 of full scale on average. Checked on the
+  780M and the R9700 (2027-01-01): with the fix FP8, FP16 and software agree within 0.0013, and the old order is 0.0055
+  or more from each. Small FP8 passes too. Live in Q2RTX with validation on both cards: only the known start-up message.
+- cc5be02: tier `coopmat_rows64`, shaders in `shaders/dlssnr/rows64`, for Turnip's 64x16x16 matrices. Written from the
+  same functions as fp16, independently, and the two agree within 0.0014 on average, as do phone and desktop.
+- Adreno 840, network at half scale: 158 ms for a 640x360 picture, 230 to 243 ms for 1280x720. Too slow for play. Full
+  layers reach 210 to 390 G multiply-adds a second, near what the plain matrix benchmark gave. Small pictures do not fill
+  the GPU. Turnip keeps room in shared memory for the matrices of two subgroups only, so a workgroup must not have more.
+- The network is capped at 1280x720 there (890 ms): kgsl resets the GPU after two seconds. `wave32_sw` is off on Adreno for
+  the same reason.
+- To test the rows64 shaders on a desktop card, build them with `-DEMULATE_MATRICES=1` and require 64 lanes.
 
 ## The library fetches the vendors' files itself, and DLSS 4 on Adreno (2026-12-31)
 
@@ -25,7 +42,7 @@ milestone and immediately before ending or transferring the session.
   (Adreno 840 and 850). Before, only 16x16x16 was used. To keep a device off matrices, clear `supportsCooperativeMatrix`.
 - Since run on an Adreno 840: see above. With their matrices replaced by ordinary code on the 780M they score as the
   16-row ones do: 28.79 dB (K), 30.20 (M), 30.44 (L).
-- DLSS 5's matrix tiers stay AMD only: their kernels take matrix elements by lane, in AMD's order, and are built round
+- DLSS 5's first two matrix tiers stay AMD only (Adreno got its own, above): their kernels take matrix elements by lane, in AMD's order, and are built round
   16x16x16 tiles. FSR 4 FP8 and FSR 4 ML frame generation need FP8 matrices, which Adreno does not list.
 - FSR 3 takes B10G11R11 images, input and output. Its output shader no longer names a storage format.
 - `UsVkUpscalerDispatchDesc::errorText` gives the reason a dispatch failed, for every scaler, and FSR 3 no longer turns every
